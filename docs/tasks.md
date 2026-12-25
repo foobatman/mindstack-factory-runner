@@ -48,6 +48,12 @@ tests pass on Linux. "Proved" means it was seen working for real.
 - C6 Per-repo `.factory/config.yml` limits (memory, extra sites)
 - C7 Delete clones 7 days after a task closes; close quiet tasks after 14 days
 - C8 Signed and notarized installer, start at login, signed updates with rollback
+- C9 Prebuilt guest image: the release pipeline builds it once for ARM and Intel,
+  runs `make integration` on it, and publishes it by digest. Laptops download it
+  during setup, before `factory login`, and in the background when an update
+  changes it; the runner checks the digest before switching. Needed before the
+  rollout to all eight (E2). Open: where the image is stored, and how runners
+  sign in to it. Until then each laptop runs `factory image build` once.
 - C9 Prebuilt image: CI builds it once per release and publishes it pinned by
   digest; the installer downloads it, and updates fetch a new one before
   switching, so laptops no longer build it. Where to store it is not decided.
