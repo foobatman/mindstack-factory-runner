@@ -4,7 +4,7 @@ package image
 import _ "embed"
 
 // Tag is the local name of the built image. Change it when the files change.
-const Tag = "mindstack/factory:v2"
+const Tag = "mindstack/factory:v3"
 
 // Base is the Ubuntu 24.04 image index, pinned by digest (ARM and Intel).
 const Base = "docker.io/library/ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"

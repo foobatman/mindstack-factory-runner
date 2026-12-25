@@ -46,10 +46,16 @@ The hook is installed with `--settings` (`turnSettings` in `claude.go`), not
 managed settings: Claude Code 2.1.358 does not let a managed hook approve
 `AskUserQuestion`, and the answer is lost.
 
-**Known gap:** a hook in the repository's `.claude/settings.json`, which Claude
-can also write during a task, can replace the owner's answer on resume. It stays
-inside the microVM and changes only what Claude is told, but Claude may then act
-on an answer the owner never gave.
+Settings that Claude can write must not be able to replace that answer:
+
+- Claude Code reads project settings from the folder it starts in, `/task/work`.
+  That folder belongs to root; Claude writes only in `/task/work/repo`.
+- User settings are not loaded (`--setting-sources project,local`), because
+  Claude owns its settings folder.
+
+The repository's `CLAUDE.md` files still load when Claude reads files there. Its
+`.claude/settings.json` is not applied, because Claude Code does not start in
+the repository.
 
 ## Permissions
 

@@ -15,8 +15,10 @@ import (
 
 // Who Claude runs as, and where things live in the guest.
 const (
-	User      = "factory"
-	WorkDir   = "/task/work"
+	User    = "factory"
+	WorkDir = "/task/work"
+	// RepoDir is where Claude clones the repository and works.
+	RepoDir   = WorkDir + "/repo"
 	ConfigDir = "/run/factory/claude"
 	AnswerDir = "/run/factory/answers"
 	// Transcripts live on the task volume; each run's config folder links to them.
@@ -25,12 +27,19 @@ const (
 
 // PrepareScript readies a fresh microVM. Claude's settings folder is new for
 // every run; only conversations carry over.
+//
+// Claude Code reads project settings from the folder it starts in, and a hook
+// there could replace the owner's answer. So that folder belongs to root, and
+// Claude writes only in the repository folder inside it.
 const PrepareScript = `set -eu
-mkdir -p ` + WorkDir + ` /task/db ` + ProjectsDir + `
+mkdir -p ` + RepoDir + ` /task/db ` + ProjectsDir + `
+rm -rf ` + WorkDir + `/.claude
+chown root:root /task ` + WorkDir + `
+chmod 755 /task ` + WorkDir + `
 rm -rf /run/factory
 mkdir -p ` + ConfigDir + ` ` + AnswerDir + `
 ln -s ` + ProjectsDir + ` ` + ConfigDir + `/projects
-chown factory:factory /task/work /task/db /task/claude ` + ProjectsDir + ` ` + ConfigDir + `
+chown factory:factory ` + RepoDir + ` /task/db /task/claude ` + ProjectsDir + ` ` + ConfigDir + `
 chmod 755 /run/factory ` + AnswerDir + `
 `
 
@@ -56,6 +65,8 @@ func Args(sessionID string) []string {
 		"--output-format", "stream-json", "--verbose",
 		"--permission-mode", "default",
 		"--allowedTools", allowedTools,
+		// Claude can write its user settings, so a hook there is not loaded.
+		"--setting-sources", "project,local",
 		"--add-dir", "/task",
 		"--mcp-config", "/opt/factory/mcp.json",
 		"--permission-prompt-tool", "mcp__factory__deny",
