@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
+	"github.com/foobatman/mindstack-factory-runner/internal/runner"
 )
 
 func TestOneRunnerAtATime(t *testing.T) {
@@ -89,5 +90,13 @@ func TestFormulaName(t *testing.T) {
 		if got := formula(path); got != want {
 			t.Errorf("%s: %q, want %q", path, got, want)
 		}
+	}
+}
+
+// A note can quote the guest, so it stays on its row and sends no escapes.
+func TestTaskLineIsSafe(t *testing.T) {
+	line := taskLine(runner.Task{ID: "t1", State: runner.Failed, Repo: "o/r", Note: "bad\x1b[2J\nt2  done\r\u009b31m"})
+	if strings.ContainsAny(line, "\x1b\n\r\u009b") {
+		t.Errorf("%q", line)
 	}
 }

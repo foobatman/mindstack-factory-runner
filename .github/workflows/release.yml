@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   binary:
-    if: github.ref_name == 'main'
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-15 # Apple silicon
     timeout-minutes: 20
     steps:
@@ -28,11 +28,13 @@ jobs:
           if-no-files-found: error
 
   test:
-    if: github.ref_name == 'main'
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/test.yml
 
   release:
     needs: [binary, test]
+    # Holds HOMEBREW_TAP_TOKEN. Limit this environment to the main branch.
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

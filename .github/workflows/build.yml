@@ -51,7 +51,9 @@ jobs:
     uses: ./.github/workflows/test.yml
 
   release-candidate:
-    if: github.ref_name == 'main'
+    if: github.ref == 'refs/heads/main'
+    # Holds HOMEBREW_TAP_TOKEN. Limit this environment to the main branch.
+    environment: release
     needs: [binary, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5

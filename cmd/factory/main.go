@@ -348,7 +348,7 @@ func task(ctx context.Context, dir config.Dir, args []string) error {
 		for _, e := range entries {
 			if id, ok := strings.CutSuffix(e.Name(), ".json"); ok {
 				if t, err := loadTask(dir, id); err == nil {
-					fmt.Printf("%s  %-8s %s  %s\n", t.ID, t.State, t.Repo, t.Note)
+					fmt.Println(taskLine(t))
 				}
 			}
 		}
@@ -365,6 +365,13 @@ func task(ctx context.Context, dir config.Dir, args []string) error {
 		return send(ctx, dir, &protocol.Command{Type: protocol.DeleteTask, TaskID: args[0]})
 	}
 	return errors.New("usage: factory task start|watch|send|answer|stop|list|delete")
+}
+
+// taskLine is one row of the task list. The note can carry text from the
+// guest, so it must not drive the terminal or look like more rows.
+func taskLine(t runner.Task) string {
+	note := strings.NewReplacer("\n", " ", "\t", " ").Replace(plain(t.Note))
+	return fmt.Sprintf("%s  %-8s %s  %s", t.ID, t.State, t.Repo, note)
 }
 
 // plain strips control characters, so text from Claude cannot drive the terminal.
