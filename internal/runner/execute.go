@@ -206,6 +206,9 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 		t.Attempts = 0
 		t.Question = &Question{ID: turn.QuestionID, Questions: turn.Questions, Asked: time.Now()}
 		m.emitLocked(t, protocol.Event{Type: protocol.EventQuestion, QuestionID: turn.QuestionID, Questions: turn.Questions})
+		if m.Asked != nil {
+			m.Asked()
+		}
 		// Messages sent during the run wait until the question is answered.
 		t.State = Waiting
 		return m.waitLocked(ctx, r, t)

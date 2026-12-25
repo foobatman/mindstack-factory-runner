@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -180,6 +181,13 @@ func TestQuestion(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := &fake{claude: asksOnce}
 			m := setup(t, f, c.hold)
+			var asked atomic.Int32
+			m.Asked = func() { asked.Add(1) }
+			defer func() {
+				if asked.Load() != 1 {
+					t.Errorf("owner told %d times", asked.Load())
+				}
+			}()
 			m.Handle(start("t1"))
 			if name == "late" {
 				wait(t, m, "t1", Waiting)
@@ -303,5 +311,57 @@ func TestFollowUpWaitsForAnswer(t *testing.T) {
 	wait(t, m, "t1", Idle)
 	if len(f.stdins) != 3 || f.stdins[1] != "" || f.stdins[2] != "and also this" {
 		t.Errorf("stdins=%q", f.stdins)
+	}
+}
+
+// Stopping the runner, as launchd does on stop or restart, keeps the input of
+// the interrupted turn so the next runner carries on with it.
+func TestShutdownRequeues(t *testing.T) {
+	t.Setenv("FACTORY_HOME", t.TempDir())
+	dir, err := config.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir.Save(config.Config{Repos: []string{"o/r"}})
+	dir.SetSecret(ClaudeToken, token)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Like the real microVM, the command dies when the runner is stopping.
+	f := &fake{claude: func(*fake, sandbox.ExecSpec) (int, error) {
+		<-ctx.Done()
+		return -1, ctx.Err()
+	}}
+	options := Options{Dir: dir, Provider: f, Memory: func() (uint64, uint64, error) { return 65536, 65536, nil }}
+	m, err := New(ctx, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Handle(start("t1")); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, m, "t1", Running)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		f.mu.Lock()
+		started := len(f.stdins) == 1
+		f.mu.Unlock()
+		if started {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the turn did not start")
+		}
+	}
+	cancel()
+	m.Wait()
+	if f.stopped != 1 {
+		t.Errorf("microVMs stopped: %d", f.stopped)
+	}
+	next, err := New(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := next.Tasks()[0]
+	if task.State != Queued || len(task.Pending) != 1 || task.Attempts != 0 {
+		t.Errorf("after restart: state %s, %d pending, %d attempts", task.State, len(task.Pending), task.Attempts)
 	}
 }

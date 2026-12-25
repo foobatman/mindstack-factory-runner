@@ -58,6 +58,7 @@ jobs:
     permissions:
       contents: write # to create the release and its tag
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: factory-darwin-arm64, path: dist }
       - run: >
@@ -65,4 +66,9 @@ jobs:
           --target "$GITHUB_SHA" --title "$VERSION" --prerelease --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.binary.outputs.version }}
+      - name: Update the Homebrew tap
+        run: packaging/homebrew/publish.sh factory-rc "$VERSION" dist/SHA256SUMS
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           VERSION: ${{ needs.binary.outputs.version }}

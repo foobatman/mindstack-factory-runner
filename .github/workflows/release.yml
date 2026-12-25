@@ -1,0 +1,53 @@
+name: release
+# Started by hand. Publishes v<VERSION> from main and points the "factory"
+# Homebrew formula at it.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  binary:
+    if: github.ref_name == 'main'
+    runs-on: macos-15 # Apple silicon
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: make test
+      - run: make dist VERSION="v$(cat VERSION)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: factory-darwin-arm64
+          path: dist/
+          if-no-files-found: error
+
+  test:
+    if: github.ref_name == 'main'
+    uses: ./.github/workflows/test.yml
+
+  release:
+    needs: [binary, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # to create the release and its tag
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: factory-darwin-arm64, path: dist }
+      # Fails if this version was already released: raise VERSION first.
+      - run: >
+          gh release create "v$(cat VERSION)" dist/* --repo "$GITHUB_REPOSITORY"
+          --target "$GITHUB_SHA" --title "v$(cat VERSION)" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Update the Homebrew tap
+        run: packaging/homebrew/publish.sh factory "v$(cat VERSION)" dist/SHA256SUMS
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

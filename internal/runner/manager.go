@@ -27,6 +27,10 @@ type Options struct {
 	QuestionHold time.Duration
 	ExitGrace    time.Duration
 	RunLength    time.Duration
+	// Asked, if set, is called when a task starts waiting for its owner. It
+	// takes no arguments on purpose: the question comes from the guest and
+	// must not reach a script or a shell. It must not block.
+	Asked func()
 }
 
 // Manager owns the tasks on this machine.
