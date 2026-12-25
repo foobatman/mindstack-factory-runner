@@ -6,8 +6,9 @@ the runner and microVM from the V1 spec. The control plane, Slack and Linear are
 not built yet, so you drive it from the terminal. The task breakdown is in
 [docs/tasks.md](docs/tasks.md).
 
-> **Status:** unit tests pass on Linux. Nothing has booted a microVM yet. Run
-> `factory verify` and get every check to pass before giving it real work.
+> **Status:** microVMs build and boot, and `factory verify` passes all 19 checks
+> on a 24 GB Apple silicon Mac. Sign-in, GitHub access with your token and a real
+> task are not tested yet.
 
 ## You need
 
@@ -19,7 +20,7 @@ not built yet, so you drive it from the terminal. The task breakdown is in
 
 ```sh
 make build
-./factory image build          # 10 to 20 minutes, a guess until timed
+./factory image build          # about 4 minutes on a MacBook Air
 ./factory login                # open the address it prints, paste the code, then paste the token
 ./factory repo add you/repo
 ./factory github-token         # needed for private repos and pull requests

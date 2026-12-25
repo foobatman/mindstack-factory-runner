@@ -10,23 +10,23 @@ tests pass on Linux. "Proved" means it was seen working for real.
 | A1 | Command and event types, signature and replay checks | Written |
 | A2 | Runner folder, permissions, approved repos, release limits | Written |
 | A3 | Output redaction and leaked-token warning | Written |
-| A4 | `Sandbox` interface and microsandbox implementation | Written, not run |
-| A5 | Network allowlist and profiles | Written, not run |
-| A6 | Image recipe and Docker-free image build | Written, not run |
+| A4 | `Sandbox` interface and microsandbox implementation | Proved on a Mac: image built, all 19 checks passed |
+| A5 | Network allowlist and profiles | Proved on a Mac: image built, all 19 checks passed |
+| A6 | Image recipe and Docker-free image build | Proved on a Mac: image built, all 19 checks passed |
 | A7 | Claude Code harness: launch, parse, limit and sign-in errors | Written |
 | A8 | Ask, pause, answer and resume | Proved on Linux with Claude Code 2.1.358 and a stand-in model, outside a microVM |
 | A9 | Task manager: slots, memory check, queue order, 5-minute hold, stop, retries, restart | Written |
 | A10 | Local commands through the spool folder (no port) | Written |
 | A11 | Sign-in with `claude setup-token` in a microVM | Written, not run |
-| A12 | `factory verify` isolation checks and `factory doctor` | Written, not run |
+| A12 | `factory verify` isolation checks and `factory doctor` | Proved on a Mac: image built, all 19 checks passed |
 
 ## B. Phase 0 gates, on a real Mac
 
 | # | Gate | How |
 | --- | --- | --- |
-| B1 | Image builds and boots | `factory image build` |
-| B2 | Mac files, local network, unlisted sites and direct IPs are refused | `factory verify` |
-| B3 | GitHub inspected, Anthropic not, both limited to the list | `factory verify` |
+| B1 | Image builds and boots (passed) | `factory image build` |
+| B2 | Mac files, local network, unlisted sites and direct IPs are refused (passed) | `factory verify` |
+| B3 | GitHub inspected, Anthropic not, both limited to the list (passed) | `factory verify` |
 | B4 | Git and `gh` work with only the placeholder token | `factory verify -repo` and a real task |
 | B5 | Commands Claude runs cannot see the Claude token | Ask a task to search its environment and `/proc` for it |
 | B6 | Test suite, database and browser fit in 4 GB | A real task on the first repo, watching memory |
