@@ -37,6 +37,11 @@ func Setup(ctx context.Context, dir config.Dir) (*Provider, error) {
 	return &Provider{}, nil
 }
 
+// shutdownWait is how long a guest has to shut down before it is killed. A
+// clean shutdown writes the guest's cached data to the task volume; killing the
+// machine loses it, and with it the task's uncommitted work and conversation.
+const shutdownWait = 30 * time.Second
+
 var githubHosts = []string{"github.com", "api.github.com", "codeload.github.com"}
 
 // network translates the allowlist. Everything else is denied in both
@@ -116,7 +121,7 @@ func (p *Provider) Cleanup(ctx context.Context, prefix string) error {
 		}
 		for _, sb := range page.Sandboxes {
 			if strings.HasPrefix(sb.Name(), prefix) {
-				errs = append(errs, sb.Destroy(ctx, m.WithDestroyForce()))
+				errs = append(errs, sb.Destroy(ctx, m.WithDestroyTimeout(shutdownWait)))
 			}
 		}
 		if page.NextCursor == nil {
@@ -126,6 +131,7 @@ func (p *Provider) Cleanup(ctx context.Context, prefix string) error {
 	}
 }
 
+// vm is one running microsandbox machine.
 type vm struct{ sb *m.Sandbox }
 
 // Exec runs a process over microsandbox's own channel; no port is involved.
@@ -208,13 +214,14 @@ func (v *vm) ReadFile(ctx context.Context, path string, max int64) ([]byte, erro
 	return v.sb.FS().Read(ctx, path)
 }
 
+// WriteFile writes a guest file as root.
 func (v *vm) WriteFile(ctx context.Context, path string, data []byte) error {
 	return v.sb.FS().Write(ctx, path, data)
 }
 
 // Stop shuts the machine down and removes it. The task volume stays.
 func (v *vm) Stop(ctx context.Context) error {
-	err := v.sb.Destroy(ctx, m.WithDestroyForce())
+	err := v.sb.Destroy(ctx, m.WithDestroyTimeout(shutdownWait))
 	return errors.Join(err, v.sb.Close())
 }
 

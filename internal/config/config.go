@@ -1,4 +1,4 @@
-// Package config owns the runner's folder, ~/.Mindstack-factory.
+// Package config owns the runner's folder, ~/.mindstack-factory.
 package config
 
 import (
@@ -70,7 +70,7 @@ func Open() (Dir, error) {
 		if err != nil {
 			return "", err
 		}
-		root = filepath.Join(home, ".Mindstack-factory")
+		root = filepath.Join(home, ".mindstack-factory")
 	}
 	d := Dir(root)
 	for _, sub := range []string{"", "config", "traces", "logs", "vms", "secrets", "tasks", "spool"} {
@@ -138,6 +138,8 @@ func WriteJSON(path string, v any) error {
 	return writeFile(path, append(b, '\n'))
 }
 
+// writeFile writes through a temporary file, so readers never see a partial one.
+// The file is readable only by its owner.
 func writeFile(path string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*") // mode 0600
 	if err != nil {

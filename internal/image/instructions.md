@@ -5,9 +5,10 @@ owner is not watching. Network access is limited to an allowlist.
 
 ## Working
 
-- The repository goes in /task/work/repo. If it is not there, clone it with
+- The repository goes in /task/work/repo, and /task/work itself is read-only.
+  If that folder has no .git, clone into it with
   `git clone https://github.com/<repo>.git /task/work/repo`, then create your
-  branch. If it is there, continue from what you find.
+  branch. Otherwise continue from what you find.
 - Read the repository's CLAUDE.md from the default branch before changing
   anything, and follow its setup and test instructions.
 - Put database files under /task/db. Start Postgres or Redis yourself, as your

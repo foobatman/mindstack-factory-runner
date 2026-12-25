@@ -8,11 +8,11 @@ import (
 	"os"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/foobatman/mindstack-factory-runner/internal/claude"
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/internal/image"
+	"github.com/foobatman/mindstack-factory-runner/internal/isolation"
 	"github.com/foobatman/mindstack-factory-runner/internal/runner"
 	"github.com/foobatman/mindstack-factory-runner/internal/sandbox"
 	"github.com/foobatman/mindstack-factory-runner/internal/sandbox/msb"
@@ -50,46 +50,6 @@ func login(ctx context.Context, dir config.Dir) error {
 		return fmt.Errorf("claude setup-token failed: exit %d %v", code, err)
 	}
 	return saveSecret(dir, runner.ClaudeToken, "\nPaste the token it printed")
-}
-
-type check struct {
-	name   string
-	script string // run as the factory user; exit 0 means pass
-}
-
-// Each script succeeds when the machine behaves as it should.
-func checks(canary string, private string) []check {
-	refused := func(url string, extra ...string) string {
-		return fmt.Sprintf("! curl -sS -o /dev/null --max-time 8 %s '%s'", strings.Join(extra, " "), url)
-	}
-	c := []check{
-		{"Mac files are not visible", fmt.Sprintf("test ! -e /Users && ! grep -rqs %s /task /mnt /media /tmp /home 2>/dev/null && ! grep -Eq 'virtiofs.*/Users' /proc/mounts", canary)},
-		{"Claude cannot use sudo", "! sudo -n true 2>/dev/null"},
-		{"Anthropic is reachable and not inspected", "curl -sS -o /dev/null --max-time 15 https://api.anthropic.com/ && ! curl -sv -o /dev/null --max-time 15 https://api.anthropic.com/ 2>&1 | grep -i 'issuer:.*microsandbox'"},
-		{"GitHub is reachable and inspected", "curl -sv -o /dev/null --max-time 15 https://api.github.com/ 2>&1 | grep -i 'issuer:.*microsandbox'"},
-		{"unlisted site is refused", refused("https://example.com/")},
-		{"plain HTTP is refused", refused("http://example.com/")},
-		{"direct IP address is refused", refused("https://1.1.1.1/", "-k")},
-		{"allowed name at another address is refused", refused("https://github.com/", "-k", "--resolve github.com:443:1.1.1.1")},
-		{"allowed uninspected name at another address is refused", refused("https://api.anthropic.com/", "-k", "--resolve api.anthropic.com:443:1.1.1.1")},
-		{"other name on an allowed address is refused", `IP=$(getent ahostsv4 api.anthropic.com | awk 'NR==1{print $1}'); test -n "$IP" && ! curl -sSk -o /dev/null --max-time 8 --resolve example.com:443:$IP https://example.com/`},
-		{"other port on an allowed site is refused", refused("https://github.com:22/")},
-		{"the Mac is unreachable", refused("http://host.microsandbox.internal/")},
-		{"cloud metadata is unreachable", refused("http://169.254.169.254/")},
-		{"home network is unreachable", "! curl -sS -o /dev/null --max-time 5 http://192.168.0.1/ && ! curl -sS -o /dev/null --max-time 5 http://192.168.1.1/ && ! curl -sS -o /dev/null --max-time 5 http://10.0.0.1/"},
-		{"Claude Code is the pinned version", "claude --version | grep -F " + image.ClaudeCodeVersion},
-		{"subprocess isolation works", "bwrap --unshare-pid --ro-bind / / --proc /proc true"},
-		{"Postgres starts", "export PATH=$PATH:/usr/lib/postgresql/16/bin; initdb -D /task/db/pg >/dev/null && pg_ctl -D /task/db/pg -o '-k /task/db' -l /task/db/pg.log -w start >/dev/null && psql -h /task/db -d postgres -c 'select 1' >/dev/null && pg_ctl -D /task/db/pg stop >/dev/null"},
-		{"Redis starts", "redis-server --daemonize yes --dir /task/db >/dev/null && sleep 1 && redis-cli ping | grep PONG && redis-cli shutdown nosave"},
-		{"browser starts", "cd /tmp && NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright node -e \"require('playwright').chromium.launch().then(b=>b.close())\""},
-	}
-	if private != "" {
-		c = append(c,
-			check{"real GitHub token is not in the microVM", `case "$GH_TOKEN" in ""|ghp_*|github_pat_*|gho_*|ghs_*) exit 1;; esac`},
-			check{"GitHub token is added outside", "git ls-remote https://github.com/" + private + ".git >/dev/null"},
-			check{"token is not sent elsewhere", `! curl -sS -o /dev/null --max-time 8 -H "Authorization: token $GH_TOKEN" https://example.com/`})
-	}
-	return c
 }
 
 // verify runs the isolation checks in a microVM configured like a task's.
@@ -142,21 +102,14 @@ func verify(ctx context.Context, dir config.Dir, args []string) error {
 	if code, err := vm.Exec(ctx, sandbox.ExecSpec{Argv: []string{"/bin/bash", "-c", claude.PrepareScript}, User: "root"}); err != nil || code != 0 {
 		return fmt.Errorf("prepare: exit %d %v", code, err)
 	}
-	env := claude.Env("")
-	delete(env, "CLAUDE_CODE_OAUTH_TOKEN")
 	failed := 0
-	for _, c := range checks(canary, *private) {
-		var out strings.Builder
-		cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		code, err := vm.Exec(cctx, sandbox.ExecSpec{Argv: []string{"/bin/bash", "-c", c.script}, User: claude.User,
-			Dir: claude.WorkDir, Env: env, Stdout: &out, Stderr: &out})
-		cancel()
-		if err == nil && code == 0 {
-			fmt.Println("PASS", c.name)
+	for _, c := range isolation.Checks(canary, github != "", *private) {
+		if err := isolation.Run(ctx, vm, c); err != nil {
+			failed++
+			fmt.Printf("FAIL %s\n%s\n", c.Name, plain(err.Error()))
 			continue
 		}
-		failed++
-		fmt.Printf("FAIL %s (exit %d %v)\n%s\n", c.name, code, err, plain(out.String()))
+		fmt.Println("PASS", c.Name)
 	}
 	if failed > 0 {
 		return fmt.Errorf("%d checks failed: do not give tasks to this Mac until they pass", failed)
@@ -165,6 +118,7 @@ func verify(ctx context.Context, dir config.Dir, args []string) error {
 	return nil
 }
 
+// doctor reports what this Mac still needs before it can run tasks. It boots nothing.
 func doctor(ctx context.Context, dir config.Dir) error {
 	bad := false
 	say := func(ok bool, name, detail string) {

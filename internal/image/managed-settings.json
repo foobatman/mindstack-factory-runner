@@ -4,13 +4,5 @@
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1"
   },
-  "permissions": { "disableBypassPermissionsMode": "disable" },
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "AskUserQuestion",
-        "hooks": [{ "type": "command", "command": "/usr/bin/python3 -I /opt/factory/guest.py hook" }]
-      }
-    ]
-  }
+  "permissions": { "disableBypassPermissionsMode": "disable" }
 }

@@ -10,25 +10,25 @@ tests pass on Linux. "Proved" means it was seen working for real.
 | A1 | Command and event types, signature and replay checks | Written |
 | A2 | Runner folder, permissions, approved repos, release limits | Written |
 | A3 | Output redaction and leaked-token warning | Written |
-| A4 | `Sandbox` interface and microsandbox implementation | Written, not run |
-| A5 | Network allowlist and profiles | Written, not run |
-| A6 | Image recipe and Docker-free image build | Written, not run |
+| A4 | `Sandbox` interface and microsandbox implementation | Proved on a Mac: image built, all 19 checks passed |
+| A5 | Network allowlist and profiles | Proved on a Mac: image built, all 19 checks passed |
+| A6 | Image recipe and Docker-free image build | Proved on a Mac: image built, all 19 checks passed |
 | A7 | Claude Code harness: launch, parse, limit and sign-in errors | Written |
-| A8 | Ask, pause, answer and resume | Proved on Linux with Claude Code 2.1.358 and a stand-in model, outside a microVM |
+| A8 | Ask, pause, answer and resume | Proved on a Mac: `make integration`, with a stand-in model, across two microVMs |
 | A9 | Task manager: slots, memory check, queue order, 5-minute hold, stop, retries, restart | Written |
 | A10 | Local commands through the spool folder (no port) | Written |
 | A11 | Sign-in with `claude setup-token` in a microVM | Written, not run |
-| A12 | `factory verify` isolation checks and `factory doctor` | Written, not run |
+| A12 | `factory verify` isolation checks and `factory doctor` | Proved on a Mac: image built, all 19 checks passed |
 
 ## B. Phase 0 gates, on a real Mac
 
 | # | Gate | How |
 | --- | --- | --- |
-| B1 | Image builds and boots | `factory image build` |
-| B2 | Mac files, local network, unlisted sites and direct IPs are refused | `factory verify` |
-| B3 | GitHub inspected, Anthropic not, both limited to the list | `factory verify` |
+| B1 | Image builds and boots (passed) | `factory image build` |
+| B2 | Mac files, local network, unlisted sites and direct IPs are refused (passed) | `factory verify` |
+| B3 | GitHub inspected, Anthropic not, both limited to the list (passed) | `factory verify` |
 | B4 | Git and `gh` work with only the placeholder token | `factory verify -repo` and a real task |
-| B5 | Commands Claude runs cannot see the Claude token | Ask a task to search its environment and `/proc` for it |
+| B5 | Commands Claude runs cannot see the Claude token (passed with a stand-in model) | Ask a task to search its environment and `/proc` for it |
 | B6 | Test suite, database and browser fit in 4 GB | A real task on the first repo, watching memory |
 | B7 | One sign-in works in several microVMs, over a week | Run tasks side by side |
 | B8 | Runner survives screen lock, sleep and wake | Lock and sleep during a task |
@@ -39,6 +39,7 @@ tests pass on Linux. "Proved" means it was seen working for real.
 
 ## C. Rest of the runner
 
+- C0 Stop a repository hook from replacing the owner's answer: written, run `make integration`
 - C1 Enrolment: device key pair and one-time code
 - C2 `sync` and `events` HTTPS client, signed requests, leases and attempt numbers
 - C3 `save_and_stop` for reassignment, live token refresh
@@ -47,6 +48,20 @@ tests pass on Linux. "Proved" means it was seen working for real.
 - C6 Per-repo `.factory/config.yml` limits (memory, extra sites)
 - C7 Delete clones 7 days after a task closes; close quiet tasks after 14 days
 - C8 Signed and notarized installer, start at login, signed updates with rollback
+- C9 Prebuilt guest image: the release pipeline builds it once for ARM and Intel,
+  runs `make integration` on it, and publishes it by digest. Laptops download it
+  during setup, before `factory login`, and in the background when an update
+  changes it; the runner checks the digest before switching. Needed before the
+  rollout to all eight (E2). Open: where the image is stored, and how runners
+  sign in to it. Until then each laptop runs `factory image build` once.
+- C10 Build and release workflows in GitHub Actions: every branch push builds
+  the Mac binary and every push to `main` also makes a release candidate
+  (written, `.github/workflows/build.yml`). Still to do: a
+  release is started by hand and publishes the binaries with checksums and the
+  C9 image under one version, so users install without building from source. The
+  Mac binary is signed and notarized (needs an Apple Developer account). To
+  settle first: how to build and test the ARM image on a hosted runner, which
+  may have no virtualization.
 
 ## D. Control plane (Go, AWS)
 

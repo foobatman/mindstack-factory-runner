@@ -163,6 +163,8 @@ func (m *Manager) Handle(c *protocol.Command) error {
 	return m.saveLocked(t)
 }
 
+// startLocked creates and queues a task after checking it against this Mac's
+// own rules. The caller holds m.mu.
 func (m *Manager) startLocked(c *protocol.Command, existing *Task) error {
 	cfg, err := m.Dir.Load()
 	if err != nil {
@@ -199,6 +201,7 @@ func (m *Manager) startLocked(c *protocol.Command, existing *Task) error {
 	return m.saveLocked(t)
 }
 
+// answerLocked accepts one complete round of answers, once. The caller holds m.mu.
 func (m *Manager) answerLocked(t *Task, id string, answers map[string]string) error {
 	q := t.Question
 	if q == nil || q.ID != id {
@@ -245,6 +248,8 @@ func (m *Manager) Tick() {
 	m.scheduleLocked()
 }
 
+// scheduleLocked starts queued tasks while there are free slots and memory.
+// The caller holds m.mu.
 func (m *Manager) scheduleLocked() {
 	if m.ctx.Err() != nil || m.draining || time.Now().Before(m.paused) {
 		return

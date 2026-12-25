@@ -16,6 +16,7 @@ import (
 // CommandType names one of the only commands a runner accepts.
 type CommandType string
 
+// The commands. Adding one widens what the control plane can do to a Mac.
 const (
 	Start        CommandType = "start"
 	Message      CommandType = "message"

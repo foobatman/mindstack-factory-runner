@@ -13,9 +13,12 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
+// Who Claude runs as, and where things live in the guest.
 const (
-	User      = "factory"
-	WorkDir   = "/task/work"
+	User    = "factory"
+	WorkDir = "/task/work"
+	// RepoDir is where Claude clones the repository and works.
+	RepoDir   = WorkDir + "/repo"
 	ConfigDir = "/run/factory/claude"
 	AnswerDir = "/run/factory/answers"
 	// Transcripts live on the task volume; each run's config folder links to them.
@@ -24,12 +27,19 @@ const (
 
 // PrepareScript readies a fresh microVM. Claude's settings folder is new for
 // every run; only conversations carry over.
+//
+// Claude Code reads project settings from the folder it starts in, and a hook
+// there could replace the owner's answer. So that folder belongs to root, and
+// Claude writes only in the repository folder inside it.
 const PrepareScript = `set -eu
-mkdir -p ` + WorkDir + ` /task/db ` + ProjectsDir + `
+mkdir -p ` + RepoDir + ` /task/db ` + ProjectsDir + `
+rm -rf ` + WorkDir + `/.claude
+chown root:root /task ` + WorkDir + `
+chmod 755 /task ` + WorkDir + `
 rm -rf /run/factory
 mkdir -p ` + ConfigDir + ` ` + AnswerDir + `
 ln -s ` + ProjectsDir + ` ` + ConfigDir + `/projects
-chown factory:factory /task/work /task/db /task/claude ` + ProjectsDir + ` ` + ConfigDir + `
+chown factory:factory ` + RepoDir + ` /task/db /task/claude ` + ProjectsDir + ` ` + ConfigDir + `
 chmod 755 /run/factory ` + AnswerDir + `
 `
 
@@ -41,15 +51,26 @@ var sessionRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 // Every other permission request goes to a tool that refuses it.
 const allowedTools = "Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebFetch,TodoWrite,Task,Agent"
 
+// turnSettings installs the hook that pauses on a question and supplies the
+// owner's answer. It is passed on the command line because Claude Code 2.1.358
+// does not let a hook from managed settings approve AskUserQuestion: the answer
+// is dropped and the call goes to the permission tool. disableAllHooks stops a
+// repository's own settings from switching the hook off.
+const turnSettings = `{"disableAllHooks":false,"hooks":{"PreToolUse":[{"matcher":"AskUserQuestion",` +
+	`"hooks":[{"type":"command","command":"/usr/bin/python3 -I /opt/factory/guest.py hook"}]}]}}`
+
 // Args is the command line for one turn.
 func Args(sessionID string) []string {
 	a := []string{"claude", "-p",
 		"--output-format", "stream-json", "--verbose",
 		"--permission-mode", "default",
 		"--allowedTools", allowedTools,
+		// Claude can write its user settings, so a hook there is not loaded.
+		"--setting-sources", "project,local",
 		"--add-dir", "/task",
 		"--mcp-config", "/opt/factory/mcp.json",
 		"--permission-prompt-tool", "mcp__factory__deny",
+		"--settings", turnSettings,
 	}
 	if sessionRe.MatchString(sessionID) {
 		a = append(a, "--resume", sessionID)
@@ -94,6 +115,7 @@ func Prompt(text string, context []protocol.Quote) string {
 // Outcome classifies how a turn ended.
 type Outcome string
 
+// The ways a turn can end.
 const (
 	Done       Outcome = "done"
 	Asked      Outcome = "asked"
@@ -115,6 +137,7 @@ type Turn struct {
 	LimitReset     time.Time
 }
 
+// line is the part of a stream-json event the runner reads.
 type line struct {
 	Type           string `json:"type"`
 	Subtype        string `json:"subtype"`
@@ -183,6 +206,7 @@ func (t *Turn) Parse(raw []byte) (progress string) {
 	return ""
 }
 
+// result classifies the final event of a turn.
 func (t *Turn) result(l line) {
 	t.Text, t.CostUSD, t.Denials = l.Result, l.TotalCostUSD, len(l.PermissionDenials)
 	switch {
@@ -212,6 +236,7 @@ func (t *Turn) result(l line) {
 	}
 }
 
+// validQuestions bounds what a question from the guest may look like.
 func validQuestions(q []protocol.Question) bool {
 	if len(q) == 0 || len(q) > 4 {
 		return false

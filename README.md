@@ -6,20 +6,42 @@ the runner and microVM from the V1 spec. The control plane, Slack and Linear are
 not built yet, so you drive it from the terminal. The task breakdown is in
 [docs/tasks.md](docs/tasks.md).
 
-> **Status:** unit tests pass on Linux. Nothing has booted a microVM yet. Run
-> `factory verify` and get every check to pass before giving it real work.
+> **Status:** microVMs build and boot, and `factory verify` passes all 19 checks
+> on a 24 GB Apple silicon Mac. Sign-in, GitHub access with your token and a real
+> task are not tested yet.
 
 ## You need
 
 - An Apple silicon Mac (Linux with KVM should also work)
-- Go 1.24 or later and the Xcode command line tools: `brew install go`, `xcode-select --install`
+- To build from source: Go 1.24 or later and the Xcode command line tools: `brew install go`, `xcode-select --install`
 - About 20 GB of free disk and a Claude subscription
+
+## Tests
+
+`make test` runs the unit tests. `make integration` boots real microVMs and
+checks isolation; see [CLAUDE.md](CLAUDE.md). How it works:
+[docs/architecture.md](docs/architecture.md).
+
+## Get the binary
+
+Each push to `main` publishes a release candidate for Apple silicon under
+[Releases](https://github.com/foobatman/mindstack-factory-runner/releases). With
+the [GitHub CLI](https://cli.github.com), put the newest one's tag in `TAG`:
+
+```sh
+gh release download "$TAG" -R foobatman/mindstack-factory-runner
+shasum -a 256 -c SHA256SUMS
+tar -xzf factory-*.tar.gz
+```
+
+The binary is not signed by Apple yet, so macOS blocks a copy downloaded with a
+browser. Every branch push also keeps its binary with the run, under Actions, for
+14 days. To build from source instead, run `make build`.
 
 ## Set up
 
 ```sh
-make build
-./factory image build          # 10 to 20 minutes, a guess until timed
+./factory image build          # about 4 minutes on a MacBook Air
 ./factory login                # open the address it prints, paste the code, then paste the token
 ./factory repo add you/repo
 ./factory github-token         # needed for private repos and pull requests
@@ -43,7 +65,7 @@ In one terminal: `./factory run`. In another:
 ./factory task stop t-1a2b3c
 ```
 
-Everything is kept in `~/.Mindstack-factory`. Each task's conversation and events
+Everything is kept in `~/.mindstack-factory`. Each task's conversation and events
 are under `traces/<task id>/`. They contain your code, so keep FileVault on.
 
 ## What the microVM can reach

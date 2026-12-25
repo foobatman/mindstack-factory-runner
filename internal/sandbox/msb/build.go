@@ -7,11 +7,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
 	"runtime"
+	"syscall"
 	"time"
 
 	m "github.com/superradcompany/microsandbox/sdk/go"
@@ -25,7 +27,18 @@ import (
 // microVM, exports its filesystem and loads that as a local image. This machine
 // has public network access and holds no secrets.
 func (p *Provider) BuildImage(ctx context.Context, dir config.Dir, out io.Writer) error {
-	sb, err := m.CreateSandbox(ctx, "mf-build",
+	// Two builds would share one machine name, and the second would remove the
+	// first one's machine halfway through.
+	lock, err := os.OpenFile(dir.Path("logs", "build.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return errors.New("an image build is already running")
+	}
+	// The name must not start with "mf-": a starting runner removes those.
+	sb, err := m.CreateSandbox(ctx, "factory-build",
 		m.WithImage(image.Base),
 		m.WithCPUs(4), m.WithMemory(4096), m.WithOCIUpperSize(16*1024),
 		m.WithNetwork(m.NetworkPolicy.FromProfiles(m.NetworkProfilePublic)),
@@ -37,7 +50,8 @@ func (p *Provider) BuildImage(ctx context.Context, dir config.Dir, out io.Writer
 	v := &vm{sb}
 	defer v.Stop(context.Background())
 
-	run := func(stdout io.Writer, argv ...string) error {
+	// okExit is the highest exit status that still counts as success.
+	runUpTo := func(okExit int, stdout io.Writer, argv ...string) error {
 		code, err := v.Exec(ctx, sandbox.ExecSpec{Argv: argv, User: "root", Stdout: stdout, Stderr: out,
 			Env: map[string]string{
 				"CLAUDE_CODE_VERSION": image.ClaudeCodeVersion,
@@ -45,11 +59,12 @@ func (p *Provider) BuildImage(ctx context.Context, dir config.Dir, out io.Writer
 				"HOME":                "/root",
 				"PATH":                "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 			}})
-		if err != nil || code != 0 {
+		if err != nil || code < 0 || code > okExit {
 			return fmt.Errorf("%v failed: exit %d %v", argv, code, err)
 		}
 		return nil
 	}
+	run := func(stdout io.Writer, argv ...string) error { return runUpTo(0, stdout, argv...) }
 	for name, data := range image.Files {
 		if err := run(out, "mkdir", "-p", path.Dir(name)); err != nil {
 			return err
@@ -74,7 +89,9 @@ func (p *Provider) BuildImage(ctx context.Context, dir config.Dir, out io.Writer
 	fmt.Fprintln(out, "exporting the filesystem…")
 	sum := sha256.New()
 	w := &checked{w: io.MultiWriter(layer, sum)}
-	if err := run(w, "tar", "-C", "/", "--one-file-system", "--numeric-owner", "--xattrs",
+	// GNU tar exits 1 when something changed while it was read, which the
+	// kernel's own directories always may. Real failures exit 2.
+	if err := runUpTo(1, w, "tar", "-C", "/", "--one-file-system", "--numeric-owner", "--xattrs",
 		"--exclude=./proc/*", "--exclude=./sys/*", "--exclude=./dev/*", "--exclude=./run/*",
 		"--exclude=./tmp/*", "--exclude=./.msb", "--exclude=./root/provision.sh", "-cf", "-", "."); err != nil {
 		return err
@@ -99,6 +116,7 @@ type checked struct {
 	err error
 }
 
+// Write implements io.Writer and keeps the first error.
 func (c *checked) Write(p []byte) (int, error) {
 	if c.err != nil {
 		return 0, c.err

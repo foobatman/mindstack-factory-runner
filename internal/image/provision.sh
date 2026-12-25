@@ -18,14 +18,15 @@ case "$(uname -m)" in
 esac
 cd /tmp
 F="node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz"
-curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/${F}"
+curl -fsSLO --retry 5 --retry-all-errors "https://nodejs.org/dist/v${NODE_VERSION}/${F}"
 curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" | grep " ${F}\$" | sha256sum -c -
 tar -xJf "$F" -C /usr/local --strip-components=1
 rm "$F"
 
 npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
 npm install -g "playwright@${PLAYWRIGHT_VERSION}"
-PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright playwright install --with-deps chromium
+# Try IPv4 first: the browser download can stall for good over a slow IPv6 route.
+NODE_OPTIONS=--dns-result-order=ipv4first PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright playwright install --with-deps chromium
 chmod -R a+rX /opt/ms-playwright /opt/factory /etc/claude-code
 
 id factory >/dev/null 2>&1 || useradd --create-home --shell /bin/bash factory

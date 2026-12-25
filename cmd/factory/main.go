@@ -30,6 +30,9 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
+// version is set at build time by "make build VERSION=...".
+var version = "dev"
+
 const usage = `factory: run Claude Code tasks in disposable microVMs
 
 Set up, once:
@@ -39,6 +42,7 @@ Set up, once:
   factory github-token             save a token for private repos and pull requests
   factory verify                   check the isolation
   factory doctor                   check this Mac
+  factory version                  print the version
 
 Run:
   factory run                      the runner; leave it open in its own terminal
@@ -62,9 +66,14 @@ func main() {
 	}
 }
 
+// dispatch runs one subcommand. With no arguments it prints the usage text.
 func dispatch(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		fmt.Print(usage)
+		return nil
+	}
+	if args[0] == "version" {
+		fmt.Println(version)
 		return nil
 	}
 	dir, err := config.Open()
@@ -109,6 +118,8 @@ func dispatch(ctx context.Context, args []string) error {
 	return fmt.Errorf("unknown command %q; run factory help", args[0])
 }
 
+// repo edits the list of repositories the developer has approved. The runner
+// refuses tasks for any other repository, whoever sends them.
 func repo(dir config.Dir, args []string) error {
 	cfg, err := dir.Load()
 	if err != nil {
@@ -194,10 +205,13 @@ func serve(ctx context.Context, dir config.Dir) error {
 	}
 }
 
+// reply is the runner's verdict on a spooled command.
 type reply struct {
 	Error string `json:"error,omitempty"`
 }
 
+// readSpool handles waiting command files in order and writes a reply for each.
+// It stands in for the control plane's sync call.
 func readSpool(dir config.Dir, mgr *runner.Manager, log *slog.Logger) {
 	entries, err := os.ReadDir(dir.Path("spool")) // sorted by name, so by time
 	if err != nil {
@@ -269,6 +283,8 @@ func slug(s string) string {
 	return strings.Trim(s[:min(len(s), 32)], "-")
 }
 
+// loadTask reads a task record. The id is validated first because it becomes
+// part of a file path.
 func loadTask(dir config.Dir, id string) (runner.Task, error) {
 	var t runner.Task
 	if !protocol.ValidTaskID(id) {
@@ -281,6 +297,8 @@ func loadTask(dir config.Dir, id string) (runner.Task, error) {
 	return t, err
 }
 
+// task implements "factory task ...". Commands that change something go through
+// the running runner; list and watch only read its files.
 func task(ctx context.Context, dir config.Dir, args []string) error {
 	if len(args) == 0 {
 		return errors.New("usage: factory task start|watch|send|answer|stop|list|delete")
@@ -341,6 +359,7 @@ func plain(s string) string {
 	}, s)
 }
 
+// watch prints a task's events until interrupted.
 func watch(ctx context.Context, dir config.Dir, id string) error {
 	if _, err := loadTask(dir, id); err != nil {
 		return err
@@ -387,6 +406,8 @@ func printQuestions(qs []protocol.Question) {
 	}
 }
 
+// answer asks each open question at the terminal and sends the replies together,
+// because the runner accepts one complete round only.
 func answer(ctx context.Context, dir config.Dir, id string) error {
 	t, err := loadTask(dir, id)
 	if err != nil {
