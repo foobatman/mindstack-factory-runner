@@ -54,12 +54,13 @@ tests pass on Linux. "Proved" means it was seen working for real.
   changes it; the runner checks the digest before switching. Needed before the
   rollout to all eight (E2). Open: where the image is stored, and how runners
   sign in to it. Until then each laptop runs `factory image build` once.
-- C10 Release workflow, started by hand in GitHub Actions: builds the runner
-  binaries, signs and notarizes the Mac one (needs an Apple Developer account),
-  and publishes them with checksums, together with the C9 image, under one
-  version, so users install without building from source. To settle first: how
-  to build and test the ARM image on a hosted runner, which may have no
-  virtualization.
+- C10 Build and release workflows in GitHub Actions: every branch push builds
+  the runner binaries; every push to `main` also makes a release candidate; a
+  release is started by hand and publishes the binaries with checksums and the
+  C9 image under one version, so users install without building from source. The
+  Mac binary is signed and notarized (needs an Apple Developer account). To
+  settle first: how to build and test the ARM image on a hosted runner, which
+  may have no virtualization.
 
 ## D. Control plane (Go, AWS)
 
