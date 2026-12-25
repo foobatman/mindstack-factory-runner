@@ -33,6 +33,10 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - run: make build
       - run: ./factory image build
+      # Some GitHub machines resolve api.github.com to 127.0.0.2, a proxy of
+      # their own. microsandbox rightly refuses loopback addresses in DNS
+      # answers, so use the machine's ordinary resolver, listed next.
+      - run: sudo sed -i --follow-symlinks '/^nameserver 127\.0\.0\.100$/d' /etc/resolv.conf
       # This machine has no desktop keyring. Only the tests' made-up GitHub
       # token is stored, so microsandbox may keep it in a private file.
       - run: make integration
