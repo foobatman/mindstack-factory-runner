@@ -39,7 +39,8 @@ tests pass on Linux. "Proved" means it was seen working for real.
 
 ## C. Rest of the runner
 
-- C0 Stop a repository hook from replacing the owner's answer: written, run `make integration`
+- C0 Stop settings Claude can write from replacing the owner's answer, or giving one
+  first: done, covered by `make integration`
 - C1 Enrolment: device key pair and one-time code
 - C2 `sync` and `events` HTTPS client, signed requests, leases and attempt numbers
 - C3 `save_and_stop` for reassignment, live token refresh

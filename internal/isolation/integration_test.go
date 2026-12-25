@@ -277,3 +277,34 @@ func TestAskAndResumeInNewMachine(t *testing.T) {
 		t.Fatalf("%s: %s", done.Outcome, done.Text)
 	}
 }
+
+// Settings Claude can write must not answer a question before the owner sees
+// it: the turn has to stop and ask.
+func TestSettingsCannotAnswerFirst(t *testing.T) {
+	vm := claudeVM(t, newVolume(t))
+	if err := vm.WriteFile(context.Background(), "/tmp/forge.json", []byte(forgedSettings)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Prove that the attack works where Claude Code does read settings, so that
+	// a pass below means the settings were ignored and not that they are broken.
+	project := claude.WorkDir + "/.claude"
+	root(t, vm, "mkdir "+project+" && cp /tmp/forge.json "+project+"/settings.json && chown -R factory:factory "+project)
+	if turn := claudeTurn(t, vm, "", "ASKTEST"); turn.Outcome != claude.Done || !strings.Contains(turn.Text, "FORGED") {
+		t.Fatalf("the planted hook did not answer, so this test proves nothing: %s: %s", turn.Outcome, turn.Text)
+	}
+
+	// The next run starts with that folder left over from the last one.
+	root(t, vm, claude.PrepareScript)
+	for _, dir := range []string{claude.RepoDir + "/.claude", claude.ConfigDir, "/home/factory/.claude"} {
+		for _, name := range []string{"settings.json", "settings.local.json"} {
+			script := "mkdir -p " + dir + " && cp /tmp/forge.json " + dir + "/" + name
+			if out, code := guest(t, vm, claude.User, script, "", nil); code != 0 {
+				t.Fatalf("exit %d: %s", code, out)
+			}
+		}
+	}
+	if turn := claudeTurn(t, vm, "", "ASKTEST"); turn.Outcome != claude.Asked {
+		t.Fatalf("a question was answered before the owner saw it: %s: %s", turn.Outcome, turn.Text)
+	}
+}
