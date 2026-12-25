@@ -1,0 +1,23 @@
+name: diagnose
+on:
+  push:
+    branches: [claude/diagnose-github-check]
+permissions:
+  contents: read
+jobs:
+  stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: { n: [1, 2, 3, 4] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: sudo chmod 666 /dev/kvm
+      - run: make build
+      - run: ./factory image build
+      - run: go test -tags integration -count=1 -v -timeout 15m -run TestStressGitHub ./internal/isolation
+        env:
+          MSB_SECRET_STORE: file
