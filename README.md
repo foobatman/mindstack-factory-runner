@@ -50,7 +50,7 @@ In one terminal: `./factory run`. In another:
 ./factory task stop t-1a2b3c
 ```
 
-Everything is kept in `~/.Mindstack-factory`. Each task's conversation and events
+Everything is kept in `~/.mindstack-factory`. Each task's conversation and events
 are under `traces/<task id>/`. They contain your code, so keep FileVault on.
 
 ## What the microVM can reach

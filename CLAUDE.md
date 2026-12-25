@@ -101,7 +101,7 @@ KVM, `make integration`. It does not cover Apple silicon.
 | `internal/isolation/` | Isolation checks, used by `factory verify` and the integration tests |
 | `internal/config/` | The runner's folder, release limits, memory |
 
-At run time everything lives in `~/.Mindstack-factory`. `FACTORY_HOME` moves it;
+At run time everything lives in `~/.mindstack-factory`. `FACTORY_HOME` moves it;
 unit tests use that, and integration tests use whichever folder holds the image.
 
 ## 5. Rules that must not be broken

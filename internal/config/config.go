@@ -1,4 +1,4 @@
-// Package config owns the runner's folder, ~/.Mindstack-factory.
+// Package config owns the runner's folder, ~/.mindstack-factory.
 package config
 
 import (
@@ -70,7 +70,7 @@ func Open() (Dir, error) {
 		if err != nil {
 			return "", err
 		}
-		root = filepath.Join(home, ".Mindstack-factory")
+		root = filepath.Join(home, ".mindstack-factory")
 	}
 	d := Dir(root)
 	for _, sub := range []string{"", "config", "traces", "logs", "vms", "secrets", "tasks", "spool"} {

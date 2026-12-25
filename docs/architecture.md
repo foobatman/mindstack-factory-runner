@@ -12,7 +12,7 @@ factory task ...  ──files──▶  runner (factory run)  ──microsandbox
 ```
 
 The runner opens no port. Today commands arrive as JSON files in
-`~/.Mindstack-factory/spool`; the control plane will deliver the same
+`~/.mindstack-factory/spool`; the control plane will deliver the same
 `protocol.Command` over HTTPS, signed (`protocol.Verifier`).
 
 ## A task
@@ -85,6 +85,6 @@ A determined attack could still leak it through an allowed site.
 
 ## Files on the Mac
 
-Everything is in `~/.Mindstack-factory`, readable only by the developer:
+Everything is in `~/.mindstack-factory`, readable only by the developer:
 `config/`, `secrets/`, `tasks/`, `spool/`, `traces/<task>/`, `logs/` and `vms/`
 (microsandbox's images and volumes).
