@@ -54,9 +54,6 @@ tests pass on Linux. "Proved" means it was seen working for real.
   changes it; the runner checks the digest before switching. Needed before the
   rollout to all eight (E2). Open: where the image is stored, and how runners
   sign in to it. Until then each laptop runs `factory image build` once.
-- C9 Prebuilt image: CI builds it once per release and publishes it pinned by
-  digest; the installer downloads it, and updates fetch a new one before
-  switching, so laptops no longer build it. Where to store it is not decided.
 
 ## D. Control plane (Go, AWS)
 
