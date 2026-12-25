@@ -236,6 +236,8 @@ func TestCommandsCannotSeeClaudeToken(t *testing.T) {
 func TestAskAndResumeInNewMachine(t *testing.T) {
 	volume := newVolume(t)
 	first := claudeVM(t, volume)
+	// A repository's own settings must not switch the answer hook off.
+	guest(t, first, claude.User, `mkdir -p .claude && echo '{"disableAllHooks":true}' > .claude/settings.json`, "", nil)
 	asked := claudeTurn(t, first, "", "ASKTEST")
 	if asked.Outcome != claude.Asked {
 		t.Fatalf("%s: %s", asked.Outcome, asked.Text)

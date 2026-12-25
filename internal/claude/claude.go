@@ -42,6 +42,14 @@ var sessionRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 // Every other permission request goes to a tool that refuses it.
 const allowedTools = "Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebFetch,TodoWrite,Task,Agent"
 
+// turnSettings installs the hook that pauses on a question and supplies the
+// owner's answer. It is passed on the command line because Claude Code 2.1.358
+// does not let a hook from managed settings approve AskUserQuestion: the answer
+// is dropped and the call goes to the permission tool. disableAllHooks stops a
+// repository's own settings from switching the hook off.
+const turnSettings = `{"disableAllHooks":false,"hooks":{"PreToolUse":[{"matcher":"AskUserQuestion",` +
+	`"hooks":[{"type":"command","command":"/usr/bin/python3 -I /opt/factory/guest.py hook"}]}]}}`
+
 // Args is the command line for one turn.
 func Args(sessionID string) []string {
 	a := []string{"claude", "-p",
@@ -51,6 +59,7 @@ func Args(sessionID string) []string {
 		"--add-dir", "/task",
 		"--mcp-config", "/opt/factory/mcp.json",
 		"--permission-prompt-tool", "mcp__factory__deny",
+		"--settings", turnSettings,
 	}
 	if sessionRe.MatchString(sessionID) {
 		a = append(a, "--resume", sessionID)

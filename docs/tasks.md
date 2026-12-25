@@ -14,7 +14,7 @@ tests pass on Linux. "Proved" means it was seen working for real.
 | A5 | Network allowlist and profiles | Proved on a Mac: image built, all 19 checks passed |
 | A6 | Image recipe and Docker-free image build | Proved on a Mac: image built, all 19 checks passed |
 | A7 | Claude Code harness: launch, parse, limit and sign-in errors | Written |
-| A8 | Ask, pause, answer and resume | Proved on Linux with Claude Code 2.1.358 and a stand-in model, outside a microVM |
+| A8 | Ask, pause, answer and resume | Proved on a Mac: `make integration`, with a stand-in model, across two microVMs |
 | A9 | Task manager: slots, memory check, queue order, 5-minute hold, stop, retries, restart | Written |
 | A10 | Local commands through the spool folder (no port) | Written |
 | A11 | Sign-in with `claude setup-token` in a microVM | Written, not run |
@@ -28,7 +28,7 @@ tests pass on Linux. "Proved" means it was seen working for real.
 | B2 | Mac files, local network, unlisted sites and direct IPs are refused (passed) | `factory verify` |
 | B3 | GitHub inspected, Anthropic not, both limited to the list (passed) | `factory verify` |
 | B4 | Git and `gh` work with only the placeholder token | `factory verify -repo` and a real task |
-| B5 | Commands Claude runs cannot see the Claude token | Ask a task to search its environment and `/proc` for it |
+| B5 | Commands Claude runs cannot see the Claude token (passed with a stand-in model) | Ask a task to search its environment and `/proc` for it |
 | B6 | Test suite, database and browser fit in 4 GB | A real task on the first repo, watching memory |
 | B7 | One sign-in works in several microVMs, over a week | Run tasks side by side |
 | B8 | Runner survives screen lock, sleep and wake | Lock and sleep during a task |
@@ -39,6 +39,7 @@ tests pass on Linux. "Proved" means it was seen working for real.
 
 ## C. Rest of the runner
 
+- C0 Stop a repository hook from replacing the owner's answer (see architecture.md)
 - C1 Enrolment: device key pair and one-time code
 - C2 `sync` and `events` HTTPS client, signed requests, leases and attempt numbers
 - C3 `save_and_stop` for reassignment, live token refresh

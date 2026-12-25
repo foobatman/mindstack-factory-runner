@@ -42,6 +42,15 @@ returns `defer`, so the process ends. The runner keeps the microVM for five
 minutes. When the answer comes, the runner writes it to a root-owned folder and
 resumes the session with no prompt; the same hook then returns the answer.
 
+The hook is installed with `--settings` (`turnSettings` in `claude.go`), not
+managed settings: Claude Code 2.1.358 does not let a managed hook approve
+`AskUserQuestion`, and the answer is lost.
+
+**Known gap:** a hook in the repository's `.claude/settings.json`, which Claude
+can also write during a task, can replace the owner's answer on resume. It stays
+inside the microVM and changes only what Claude is told, but Claude may then act
+on an answer the owner never gave.
+
 ## Permissions
 
 Claude runs as an ordinary user with the tools listed in `claude.go` allowed.
@@ -58,7 +67,7 @@ away from the commands Claude runs. The scrub needs `bubblewrap` in the image.
 | Deny-by-default network | `sandbox/network.go`, `msb.network` | `TestChecks` |
 | GitHub token added outside the guest | `msb.Create` | `TestChecks`, `verify -repo` |
 | Claude token hidden from commands | `claude.Env`, the scrub | `TestCommandsCannotSeeClaudeToken` |
-| Claude cannot change its rules or forge an answer | Root-owned files | `TestProtectedFiles` |
+| Claude cannot change its managed settings or the answer files | Root-owned files | `TestProtectedFiles` |
 | Tasks cannot touch each other | One machine and volume each | `TestTasksDoNotShare` |
 | Ask and resume across machines | Task volume | `TestAskAndResumeInNewMachine` |
 

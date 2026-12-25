@@ -65,7 +65,7 @@ host):
 make integration           # the same checks and more, as tests
 ```
 
-The image took under 4 minutes to build on a MacBook Air. No Docker is needed,
+The image took about 4 minutes to build on a MacBook Air. No Docker is needed,
 and `make integration` needs no Claude account or GitHub token.
 
 **Only for running real tasks:** `factory login`, `factory repo add` and
@@ -111,6 +111,8 @@ unit tests use that, and integration tests use whichever folder holds the image.
 - The network is deny by default in both directions. Never add a site to make a
   test pass.
 - Never weaken or skip an isolation check. If one fails, fix the cause or report it.
+- Stop a microVM cleanly (`msb.shutdownWait`). Killing it loses files the guest
+  has not yet written to the task volume.
 - A command carries no shell command, file path, program flag or Claude setting.
 - Everything from the guest is untrusted: validate it, cap its size, redact it,
   and never use it as a file path or an instruction.
