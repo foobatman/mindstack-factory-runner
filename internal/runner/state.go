@@ -1,0 +1,66 @@
+// Package runner turns commands into Claude turns inside microVMs.
+package runner
+
+import (
+	"time"
+
+	"github.com/foobatman/mindstack-factory-runner/protocol"
+)
+
+// State is where a task is in its life.
+type State string
+
+const (
+	Queued  State = "queued"
+	Running State = "running"
+	Waiting State = "waiting" // for the owner's answer
+	Idle    State = "done"    // finished; a follow-up reopens it
+	Failed  State = "failed"
+	Stopped State = "stopped"
+)
+
+// Input is something waiting to be given to Claude.
+type Input struct {
+	Text       string            `json:"text,omitempty"`
+	Context    []protocol.Quote  `json:"context,omitempty"`
+	QuestionID string            `json:"question_id,omitempty"`
+	Answers    map[string]string `json:"answers,omitempty"`
+}
+
+// Question is an unanswered round.
+type Question struct {
+	ID        string              `json:"id"`
+	Questions []protocol.Question `json:"questions"`
+	Asked     time.Time           `json:"asked"`
+}
+
+// Task is the durable record. The microVM is disposable; this, the task volume
+// and the branch are not.
+type Task struct {
+	ID        string    `json:"id"`
+	Repo      string    `json:"repo"`
+	Branch    string    `json:"branch"`
+	Profile   string    `json:"network_profile,omitempty"`
+	State     State     `json:"state"`
+	SessionID string    `json:"session_id,omitempty"`
+	Attempts  int       `json:"attempts"` // failed tries of the current input
+	Attempt   int       `json:"attempt"`  // turns started
+	Pending   []Input   `json:"pending,omitempty"`
+	Question  *Question `json:"question,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	CostUSD   float64   `json:"cost_usd,omitempty"`
+	Events    int       `json:"events"`
+	Created   time.Time `json:"created"`
+	Queued    time.Time `json:"queued"`
+}
+
+// priority orders the queue: answers, then follow-ups, then new work.
+func (t *Task) priority() int {
+	switch {
+	case len(t.Pending) > 0 && t.Pending[0].QuestionID != "":
+		return 0
+	case t.SessionID != "":
+		return 1
+	}
+	return 2
+}

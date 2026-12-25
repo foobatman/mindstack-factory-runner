@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "factory": { "command": "/usr/bin/python3", "args": ["-I", "/opt/factory/guest.py", "mcp"] }
+  }
+}

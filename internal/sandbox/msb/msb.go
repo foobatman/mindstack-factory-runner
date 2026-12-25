@@ -1,0 +1,228 @@
+// Package msb runs microVMs with microsandbox. Nothing outside this package
+// knows which tool is used.
+package msb
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"syscall"
+	"time"
+
+	m "github.com/superradcompany/microsandbox/sdk/go"
+
+	"github.com/foobatman/mindstack-factory-runner/internal/config"
+	"github.com/foobatman/mindstack-factory-runner/internal/image"
+	"github.com/foobatman/mindstack-factory-runner/internal/sandbox"
+)
+
+// Version is the pinned microsandbox release.
+const Version = "0.8.7"
+
+// Provider implements sandbox.Provider.
+type Provider struct{}
+
+// Setup keeps everything microsandbox stores inside the runner's folder and
+// installs the pinned runtime if it is missing.
+func Setup(ctx context.Context, dir config.Dir) (*Provider, error) {
+	if err := os.Setenv("MSB_HOME", dir.Path("vms")); err != nil {
+		return nil, err
+	}
+	if _, err := m.EnsureRuntime(ctx, m.RuntimeConfig{}, m.InstallOptions{}); err != nil {
+		return nil, fmt.Errorf("install microsandbox runtime: %w", err)
+	}
+	return &Provider{}, nil
+}
+
+var githubHosts = []string{"github.com", "api.github.com", "codeload.github.com"}
+
+// network translates the allowlist. Everything else is denied in both
+// directions, including the Mac, private networks and metadata addresses.
+func network(n sandbox.Network) *m.NetworkConfig {
+	c := &m.NetworkConfig{
+		DefaultEgress:  m.PolicyActionDeny,
+		DefaultIngress: m.PolicyActionDeny,
+		Rules:          []m.PolicyRule{m.Rule.AllowDNS()},
+		TLS:            &m.TLSConfig{Bypass: n.Bypass()},
+		// Strict mode refuses named sites it cannot inspect, which would
+		// force the filter to read Anthropic traffic. factory verify checks
+		// that the allowlist still holds without it.
+		DisableStrict: true,
+	}
+	for _, h := range n.Hosts {
+		c.Rules = append(c.Rules, m.PolicyRule{
+			Action: m.PolicyActionAllow, Direction: m.PolicyDirectionEgress,
+			Destination: h.Name, Protocol: m.PolicyProtocolTCP, Port: "443",
+		})
+	}
+	return c
+}
+
+// Create boots a microVM from the factory image. No host folder is shared.
+func (p *Provider) Create(ctx context.Context, s sandbox.Spec) (sandbox.VM, error) {
+	opts := []m.SandboxOption{
+		m.WithImage(image.Tag),
+		m.WithPullPolicy(m.PullPolicyNever),
+		m.WithCPUs(uint8(s.CPUs)),
+		m.WithMemory(uint32(s.MemoryMiB)),
+		m.WithNetwork(network(s.Network)),
+		m.WithMaxDuration(config.MaxRunLength + time.Hour),
+		m.WithReplace(),
+	}
+	if s.Volume != "" {
+		opts = append(opts, m.WithMounts(map[string]m.MountConfig{
+			sandbox.TaskMount: m.Mount.NamedWith(s.Volume, m.MountOptions{}, m.NamedVolumeOptions{
+				Mode: m.NamedVolumeEnsureExists, Kind: m.VolumeKindDisk, SizeMiB: config.TaskDiskMiB,
+			}),
+		}))
+	}
+	if s.GitHubToken != "" {
+		headers := true
+		opts = append(opts, m.WithSecrets(m.Secret.Env("GH_TOKEN", s.GitHubToken, m.SecretEnvOptions{
+			Allow:        githubHosts,
+			Substitution: m.SecretSubstitution{Headers: &headers, HeaderFields: []string{"authorization"}},
+		})))
+	}
+	sb, err := m.CreateSandbox(ctx, s.Name, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &vm{sb}, nil
+}
+
+// RemoveVolume deletes a task volume.
+func (p *Provider) RemoveVolume(ctx context.Context, name string) error {
+	v, err := m.VolumeLocal()
+	if err != nil {
+		return err
+	}
+	if err := v.Remove(ctx, name); err != nil && !m.IsKind(err, m.ErrVolumeNotFound) {
+		return err
+	}
+	return nil
+}
+
+// Cleanup removes microVMs left by an earlier runner process.
+func (p *Provider) Cleanup(ctx context.Context, prefix string) error {
+	var errs []error
+	var cursor []m.SandboxListOption
+	for {
+		page, err := m.ListSandboxesWith(ctx, cursor...)
+		if err != nil {
+			return err
+		}
+		for _, sb := range page.Sandboxes {
+			if strings.HasPrefix(sb.Name(), prefix) {
+				errs = append(errs, sb.Destroy(ctx, m.WithDestroyForce()))
+			}
+		}
+		if page.NextCursor == nil {
+			return errors.Join(errs...)
+		}
+		cursor = []m.SandboxListOption{m.WithListCursor(*page.NextCursor)}
+	}
+}
+
+type vm struct{ sb *m.Sandbox }
+
+// Exec runs a process over microsandbox's own channel; no port is involved.
+func (v *vm) Exec(ctx context.Context, e sandbox.ExecSpec) (int, error) {
+	opts := []m.ExecOption{m.WithExecUser(e.User), m.WithExecEnv(e.Env)}
+	if e.Dir != "" {
+		opts = append(opts, m.WithExecCwd(e.Dir))
+	}
+	if len(e.Stdin) > 0 {
+		opts = append(opts, m.WithExecStdinBytes(e.Stdin))
+	}
+	h, err := v.sb.ExecStream(ctx, e.Argv[0], e.Argv[1:], opts...)
+	if err != nil {
+		return -1, err
+	}
+	defer h.Close()
+
+	// Receiving carries on after ctx ends, long enough to kill the process.
+	recv, stopRecv := context.WithCancel(context.Background())
+	defer stopRecv()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		interrupt := e.Interrupt
+		for {
+			select {
+			case <-interrupt:
+				h.Signal(recv, int(syscall.SIGINT))
+				interrupt = nil
+			case <-ctx.Done():
+				h.Kill(recv)
+				select {
+				case <-time.After(15 * time.Second):
+					stopRecv()
+				case <-done:
+				}
+				return
+			case <-done:
+				return
+			}
+		}
+	}()
+
+	code := -1
+	for {
+		ev, err := h.Recv(recv)
+		if err != nil {
+			return code, errors.Join(ctx.Err(), err)
+		}
+		switch ev.Kind {
+		case m.ExecEventStdout:
+			write(e.Stdout, ev.Data)
+		case m.ExecEventStderr:
+			write(e.Stderr, ev.Data)
+		case m.ExecEventExited:
+			code = ev.ExitCode
+		case m.ExecEventFailed:
+			return code, fmt.Errorf("could not start %s: %v", e.Argv[0], ev.Failure)
+		case m.ExecEventDone:
+			return code, ctx.Err()
+		}
+	}
+}
+
+func write(w io.Writer, b []byte) {
+	if w != nil {
+		w.Write(b)
+	}
+}
+
+// ReadFile copies one guest file, refusing anything larger than max.
+func (v *vm) ReadFile(ctx context.Context, path string, max int64) ([]byte, error) {
+	st, err := v.sb.FS().Stat(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if int64(st.Size) > max {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, max)
+	}
+	return v.sb.FS().Read(ctx, path)
+}
+
+func (v *vm) WriteFile(ctx context.Context, path string, data []byte) error {
+	return v.sb.FS().Write(ctx, path, data)
+}
+
+// Stop shuts the machine down and removes it. The task volume stays.
+func (v *vm) Stop(ctx context.Context) error {
+	err := v.sb.Destroy(ctx, m.WithDestroyForce())
+	return errors.Join(err, v.sb.Close())
+}
+
+// Attach connects the developer's terminal to a process, for sign-in.
+func (p *Provider) Attach(ctx context.Context, s sandbox.VM, user string, env map[string]string, argv ...string) (int, error) {
+	v, ok := s.(*vm)
+	if !ok {
+		return -1, errors.New("not a microsandbox machine")
+	}
+	return v.sb.AttachWith(ctx, argv[0], argv[1:], m.WithAttachUser(user), m.WithAttachEnv(env))
+}

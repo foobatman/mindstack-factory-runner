@@ -1,0 +1,308 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/foobatman/mindstack-factory-runner/internal/config"
+	"github.com/foobatman/mindstack-factory-runner/internal/redact"
+	"github.com/foobatman/mindstack-factory-runner/internal/sandbox"
+	"github.com/foobatman/mindstack-factory-runner/protocol"
+)
+
+// Options configure a Manager.
+type Options struct {
+	Dir      config.Dir
+	Provider sandbox.Provider
+	Log      *slog.Logger
+	// Memory reports total and available MiB.
+	Memory       func() (uint64, uint64, error)
+	QuestionHold time.Duration
+	ExitGrace    time.Duration
+	RunLength    time.Duration
+}
+
+// Manager owns the tasks on this machine.
+type Manager struct {
+	Options
+
+	mu          sync.Mutex
+	tasks       map[string]*Task
+	active      map[string]*run
+	paused      time.Time // Claude usage limit
+	draining    bool
+	ctx         context.Context
+	wg          sync.WaitGroup
+	githubToken map[string]string // per task, from the control plane
+}
+
+// run is the live side of a task that holds a slot.
+type run struct {
+	cancel   context.CancelFunc
+	interupt chan struct{}
+	stop     sync.Once
+	stopped  bool
+	wake     chan struct{} // an answer or follow-up arrived
+}
+
+// New loads saved tasks. Tasks that were running when the runner last exited
+// go back to the queue and resume from their saved conversation.
+func New(ctx context.Context, o Options) (*Manager, error) {
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	if o.Memory == nil {
+		o.Memory = config.Memory
+	}
+	if o.QuestionHold == 0 {
+		o.QuestionHold = config.QuestionHold
+	}
+	if o.ExitGrace == 0 {
+		o.ExitGrace = config.ExitGrace
+	}
+	if o.RunLength == 0 {
+		o.RunLength = config.DefaultRunLength
+	}
+	o.RunLength = min(o.RunLength, config.MaxRunLength)
+	m := &Manager{Options: o, ctx: ctx, tasks: map[string]*Task{}, active: map[string]*run{}, githubToken: map[string]string{}}
+	entries, err := os.ReadDir(o.Dir.Path("tasks"))
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		var t Task
+		if err := config.ReadJSON(o.Dir.Path("tasks", e.Name()), &t); err != nil || !protocol.ValidTaskID(t.ID) {
+			o.Log.Warn("skipping task file", "file", e.Name(), "error", err)
+			continue
+		}
+		if t.State == Running {
+			t.State = Queued
+		}
+		m.tasks[t.ID] = &t
+	}
+	if err := o.Provider.Cleanup(ctx, vmPrefix); err != nil {
+		o.Log.Warn("could not remove old microVMs", "error", err)
+	}
+	return m, nil
+}
+
+// Handle applies one command. The caller has already authenticated it.
+func (m *Manager) Handle(c *protocol.Command) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	defer m.scheduleLocked()
+
+	if c.Type == protocol.Drain {
+		m.draining = true
+		return nil
+	}
+	t := m.tasks[c.TaskID]
+	if c.Type == protocol.Start {
+		return m.startLocked(c, t)
+	}
+	if t == nil {
+		return fmt.Errorf("no task %q", c.TaskID)
+	}
+	r := m.active[t.ID]
+	switch c.Type {
+	case protocol.Message:
+		// A reply while a question is open counts as the answer.
+		if q := t.Question; q != nil {
+			answers := map[string]string{}
+			for _, x := range q.Questions {
+				answers[x.Question] = c.Prompt
+			}
+			return m.answerLocked(t, q.ID, answers)
+		}
+		t.Pending = append(t.Pending, Input{Text: c.Prompt, Context: c.Context})
+		if r == nil && t.State != Queued {
+			t.Attempts = 0
+			m.queueLocked(t)
+		}
+		wake(r)
+	case protocol.Answer:
+		return m.answerLocked(t, c.QuestionID, c.Answers)
+	case protocol.Stop:
+		t.State, t.Pending, t.Question = Stopped, nil, nil
+		m.emitLocked(t, protocol.Event{Type: protocol.EventStopped, Text: c.Reason})
+		if r != nil {
+			r.stop.Do(func() { r.stopped = true; close(r.interupt) })
+			wake(r)
+		}
+	case protocol.DeleteTask:
+		if r != nil {
+			return errors.New("stop the task before deleting it")
+		}
+		if err := m.Provider.RemoveVolume(m.ctx, volumeName(t.ID)); err != nil {
+			return err
+		}
+		delete(m.tasks, t.ID)
+		delete(m.githubToken, t.ID)
+		err := os.Remove(m.Dir.Path("tasks", t.ID+".json"))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	case protocol.RefreshToken:
+		// Applies to the next microVM; swapping it in a live one is not built yet.
+		m.githubToken[t.ID] = c.GitHubToken
+		return nil
+	default:
+		return fmt.Errorf("%s is not supported yet", c.Type)
+	}
+	return m.saveLocked(t)
+}
+
+func (m *Manager) startLocked(c *protocol.Command, existing *Task) error {
+	cfg, err := m.Dir.Load()
+	if err != nil {
+		return err
+	}
+	switch {
+	case existing != nil:
+		return fmt.Errorf("task %q already exists", c.TaskID)
+	case m.draining:
+		return errors.New("runner is draining")
+	case !cfg.RepoApproved(c.Repo):
+		return fmt.Errorf("repo %s is not approved on this Mac (factory repo add %s)", c.Repo, c.Repo)
+	}
+	if _, err := sandbox.NetworkFor(c.Profile); err != nil || c.Profile == "login" {
+		return fmt.Errorf("network profile %q is not allowed for tasks", c.Profile)
+	}
+	queued := 0
+	for _, t := range m.tasks {
+		if t.State == Queued {
+			queued++
+		}
+	}
+	if queued >= config.MaxQueued {
+		return errors.New("queue is full")
+	}
+	t := &Task{ID: c.TaskID, Repo: c.Repo, Branch: c.Branch, Profile: c.Profile, Created: time.Now(),
+		Pending: []Input{{Text: c.Prompt, Context: c.Context}}}
+	if c.GitHubToken != "" {
+		m.githubToken[t.ID] = c.GitHubToken
+	}
+	m.tasks[t.ID] = t
+	m.queueLocked(t)
+	m.emitLocked(t, protocol.Event{Type: protocol.EventQueued})
+	return m.saveLocked(t)
+}
+
+func (m *Manager) answerLocked(t *Task, id string, answers map[string]string) error {
+	q := t.Question
+	if q == nil || q.ID != id {
+		return errors.New("that question is not open (already answered?)")
+	}
+	for _, x := range q.Questions {
+		a, ok := answers[x.Question]
+		if !ok {
+			return fmt.Errorf("missing an answer to %q", x.Question)
+		}
+		if redact.New().String(a) != a {
+			return errors.New("the answer looks like a password or key; do not share secrets this way")
+		}
+	}
+	t.Question = nil
+	t.Pending = append([]Input{{QuestionID: id, Answers: answers}}, t.Pending...)
+	if r := m.active[t.ID]; r != nil {
+		wake(r)
+	} else {
+		m.queueLocked(t)
+	}
+	return m.saveLocked(t)
+}
+
+func wake(r *run) {
+	if r == nil {
+		return
+	}
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (m *Manager) queueLocked(t *Task) {
+	t.State, t.Queued = Queued, time.Now()
+}
+
+// Tick starts queued work; call it periodically so that memory and usage-limit
+// pauses are rechecked.
+func (m *Manager) Tick() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.scheduleLocked()
+}
+
+func (m *Manager) scheduleLocked() {
+	if m.ctx.Err() != nil || m.draining || time.Now().Before(m.paused) {
+		return
+	}
+	cfg, err := m.Dir.Load()
+	if err != nil {
+		m.Log.Error("config", "error", err)
+		return
+	}
+	var queue []*Task
+	for _, t := range m.tasks {
+		// A task whose last run has not finished cleaning up is left alone.
+		if t.State == Queued && m.active[t.ID] == nil {
+			queue = append(queue, t)
+		}
+	}
+	if len(queue) == 0 {
+		return
+	}
+	sort.Slice(queue, func(i, j int) bool {
+		a, b := queue[i], queue[j]
+		if a.priority() != b.priority() {
+			return a.priority() < b.priority()
+		}
+		return a.Queued.Before(b.Queued)
+	})
+	total, free, err := m.Memory()
+	if err != nil {
+		m.Log.Error("memory check", "error", err)
+		return
+	}
+	slots := cfg.Slots(total)
+	for _, t := range queue {
+		// One task may always run; more need a full task's worth of free memory.
+		if len(m.active) >= slots || (len(m.active) > 0 && free < config.TaskMemoryMiB) {
+			return
+		}
+		ctx, cancel := context.WithCancel(m.ctx)
+		r := &run{cancel: cancel, interupt: make(chan struct{}), wake: make(chan struct{}, 1)}
+		m.active[t.ID] = r
+		t.State = Running
+		m.wg.Add(1)
+		go m.execute(ctx, t.ID, r)
+		free -= min(free, config.TaskMemoryMiB)
+	}
+}
+
+// Tasks returns a copy of every task, newest first.
+func (m *Manager) Tasks() []Task {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Task
+	for _, t := range m.tasks {
+		out = append(out, *t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
+	return out
+}
+
+// Wait blocks until every running task has shut its microVM down.
+func (m *Manager) Wait() { m.wg.Wait() }

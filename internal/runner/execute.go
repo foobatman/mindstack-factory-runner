@@ -1,0 +1,462 @@
+package runner
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/foobatman/mindstack-factory-runner/internal/claude"
+	"github.com/foobatman/mindstack-factory-runner/internal/config"
+	"github.com/foobatman/mindstack-factory-runner/internal/redact"
+	"github.com/foobatman/mindstack-factory-runner/internal/sandbox"
+	"github.com/foobatman/mindstack-factory-runner/protocol"
+)
+
+const (
+	vmPrefix = "mf-"
+	// ClaudeToken and GitHubToken are the names of the stored secrets.
+	ClaudeToken = "claude-token"
+	GitHubToken = "github-token"
+
+	maxLine       = 4 << 20
+	maxTraceBytes = 200 << 20
+	maxEventText  = 8000
+)
+
+func vmName(id string) string     { return vmPrefix + id }
+func volumeName(id string) string { return vmPrefix + "vol-" + id }
+
+// execute holds one slot: it boots a microVM, runs turns while there is input,
+// keeps the machine for a while if Claude asks something, then shuts it down.
+func (m *Manager) execute(ctx context.Context, id string, r *run) {
+	defer m.wg.Done()
+	var vm sandbox.VM
+	defer func() {
+		if vm != nil {
+			c, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			m.saveTranscripts(c, id, vm)
+			if err := vm.Stop(c); err != nil {
+				m.Log.Warn("stopping microVM", "task", id, "error", err)
+			}
+		}
+		r.cancel()
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.active, id)
+		if t := m.tasks[id]; t != nil {
+			// Input that arrived while the machine was shutting down.
+			late := t.State == Idle || t.State == Waiting || t.State == Stopped
+			if t.State == Running || (late && t.Question == nil && len(t.Pending) > 0) {
+				m.queueLocked(t)
+			}
+			m.saveLocked(t)
+		}
+		m.scheduleLocked()
+	}()
+
+	// A stop must also interrupt booting.
+	boot, cancelBoot := context.WithCancel(ctx)
+	defer cancelBoot()
+	go func() {
+		select {
+		case <-r.interupt:
+			cancelBoot()
+		case <-boot.Done():
+		}
+	}()
+
+	m.mu.Lock()
+	t := *m.tasks[id]
+	github := m.githubToken[id]
+	m.mu.Unlock()
+
+	fail := func(err error) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if t := m.tasks[id]; t != nil && !r.stopped && ctx.Err() == nil {
+			m.failLocked(t, err.Error())
+		}
+	}
+
+	token, err := m.Dir.Secret(ClaudeToken)
+	if err == nil && token == "" {
+		err = errors.New("no Claude sign-in: run factory login")
+	}
+	if err != nil {
+		fail(err)
+		return
+	}
+	if github == "" {
+		if github, err = m.Dir.Secret(GitHubToken); err != nil {
+			fail(err)
+			return
+		}
+	}
+	network, err := sandbox.NetworkFor(t.Profile)
+	if err != nil {
+		fail(err)
+		return
+	}
+	vm, err = m.Provider.Create(boot, sandbox.Spec{
+		Name: vmName(id), Volume: volumeName(id), CPUs: config.TaskCPUs, MemoryMiB: config.TaskMemoryMiB,
+		Network: network, GitHubToken: github,
+	})
+	if err != nil {
+		vm = nil
+		fail(fmt.Errorf("start microVM: %w", err))
+		return
+	}
+	var out strings.Builder
+	code, err := vm.Exec(boot, sandbox.ExecSpec{Argv: []string{"/bin/bash", "-c", claude.PrepareScript}, User: "root", Stdout: &out, Stderr: &out})
+	if err != nil || code != 0 {
+		fail(fmt.Errorf("prepare microVM: exit %d %v %s", code, err, out.String()))
+		return
+	}
+
+	red := redact.New(token, github)
+	for {
+		m.mu.Lock()
+		t := m.tasks[id]
+		if t == nil || r.stopped || ctx.Err() != nil {
+			m.mu.Unlock()
+			return
+		}
+		// While a question is open nothing else is sent: a prompt on resume
+		// would drop the paused call. Other follow-ups wait for the answer.
+		if t.Question != nil || len(t.Pending) == 0 {
+			if t.Question == nil {
+				t.State = Idle
+				m.mu.Unlock()
+				return
+			}
+			t.State = Waiting
+			m.saveLocked(t)
+			m.mu.Unlock()
+			// Keep the machine briefly in case the answer is quick.
+			select {
+			case <-r.wake:
+				continue
+			case <-time.After(m.QuestionHold):
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+		in := t.Pending[0]
+		t.Pending = t.Pending[1:]
+		t.State = Running
+		t.Attempt++
+		snapshot := *t
+		m.emitLocked(t, protocol.Event{Type: protocol.EventStarted})
+		m.saveLocked(t)
+		m.mu.Unlock()
+
+		turn, err := m.turn(ctx, r, vm, snapshot, in, token, red)
+
+		if !m.finishTurn(ctx, r, id, in, turn, err) {
+			return
+		}
+	}
+}
+
+// finishTurn records the result and reports whether to keep the microVM.
+func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, turn *claude.Turn, err error) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.tasks[id]
+	if t == nil {
+		return false
+	}
+	defer m.saveLocked(t)
+	if turn.SessionID != "" {
+		t.SessionID = turn.SessionID
+	}
+	requeue := func() { t.Pending = append([]Input{in}, t.Pending...) }
+	if r.stopped {
+		return false
+	}
+	if ctx.Err() != nil { // the runner is shutting down
+		requeue()
+		m.queueLocked(t)
+		return false
+	}
+	cost := max(0, turn.CostUSD-t.CostUSD)
+	t.CostUSD = max(t.CostUSD, turn.CostUSD)
+	if turn.Denials > 0 {
+		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: fmt.Sprintf("%d actions were refused", turn.Denials)})
+	}
+	if err != nil {
+		turn.Outcome, turn.Text = claude.Failed, err.Error()
+	}
+	switch turn.Outcome {
+	case claude.Done:
+		t.Attempts = 0
+		m.emitLocked(t, protocol.Event{Type: protocol.EventResult, Text: turn.Text, CostUSD: cost})
+		return true
+	case claude.Asked:
+		t.Attempts = 0
+		t.Question = &Question{ID: turn.QuestionID, Questions: turn.Questions, Asked: time.Now()}
+		m.emitLocked(t, protocol.Event{Type: protocol.EventQuestion, QuestionID: turn.QuestionID, Questions: turn.Questions})
+		// Messages sent during the run wait until the question is answered.
+		t.State = Waiting
+		return m.waitLocked(ctx, r, t)
+	case claude.UsageLimit:
+		m.paused = turn.LimitReset
+		if m.paused.IsZero() {
+			m.paused = time.Now().Add(30 * time.Minute)
+		}
+		requeue()
+		m.queueLocked(t)
+		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: "Claude usage limit reached; paused until " + m.paused.Format(time.Kitchen)})
+		return false
+	case claude.AuthError:
+		requeue()
+		m.failLocked(t, "Claude sign-in was refused: run factory login, then send a message to retry")
+		return false
+	default:
+		t.Attempts++
+		requeue()
+		if t.Attempts < config.MaxAttempts {
+			m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: "attempt failed, retrying: " + turn.Text})
+			m.queueLocked(t)
+		} else {
+			t.Pending = nil
+			m.failLocked(t, turn.Text)
+		}
+		return false
+	}
+}
+
+// waitLocked holds the microVM for QuestionHold. It releases the lock while
+// waiting and reports whether an answer arrived in time.
+func (m *Manager) waitLocked(ctx context.Context, r *run, t *Task) bool {
+	deadline := time.After(m.QuestionHold)
+	m.saveLocked(t)
+	for t.Question != nil && !r.stopped {
+		m.mu.Unlock()
+		var expired bool
+		select {
+		case <-r.wake:
+		case <-deadline:
+			expired = true
+		case <-ctx.Done():
+			expired = true
+		}
+		m.mu.Lock()
+		if expired {
+			break
+		}
+	}
+	return t.Question == nil && !r.stopped && ctx.Err() == nil
+}
+
+// turn runs one claude -p process.
+func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in Input, token string, red *redact.Redactor) (*claude.Turn, error) {
+	turn := &claude.Turn{}
+	var stdin []byte
+	switch {
+	case in.QuestionID != "":
+		b, err := json.Marshal(in.Answers)
+		if err != nil {
+			return turn, err
+		}
+		// Root-owned, so Claude cannot write its own answer. No prompt is
+		// sent: a resume with no prompt completes the paused tool call.
+		if err := vm.WriteFile(ctx, path.Join(claude.AnswerDir, in.QuestionID+".json"), b); err != nil {
+			return turn, fmt.Errorf("write answer: %w", err)
+		}
+	case t.SessionID == "":
+		stdin = []byte(claude.FirstPrompt(t.Repo, t.Branch, in.Text, in.Context))
+	default:
+		stdin = []byte(claude.Prompt(in.Text, in.Context))
+	}
+
+	trace, err := m.openTrace(t.ID, fmt.Sprintf("stream-%03d.jsonl", t.Attempt))
+	if err != nil {
+		return turn, err
+	}
+	defer trace.Close()
+
+	runCtx, cancel := context.WithTimeout(ctx, m.RunLength)
+	defer cancel()
+	interrupt := make(chan struct{})
+	finished := make(chan struct{})
+	defer close(finished)
+	pr, pw := io.Pipe()
+	read := make(chan struct{})
+	gotResult := make(chan struct{})
+	leaked := false
+	go func() {
+		defer close(read)
+		sc := bufio.NewScanner(pr)
+		sc.Buffer(make([]byte, 64<<10), maxLine)
+		size, seen := 0, false
+		for sc.Scan() {
+			raw := sc.Text()
+			leaked = leaked || red.Leaked(raw)
+			clean := red.String(raw)
+			if size += len(clean); size <= maxTraceBytes {
+				fmt.Fprintln(trace, clean)
+			}
+			progress := turn.Parse([]byte(raw))
+			if progress != "" {
+				m.mu.Lock()
+				if live := m.tasks[t.ID]; live != nil && !r.stopped {
+					m.emitLocked(live, protocol.Event{Type: protocol.EventProgress, Text: red.String(progress)})
+				}
+				m.mu.Unlock()
+			}
+			if turn.Outcome != "" && !seen {
+				seen = true
+				close(gotResult)
+			}
+		}
+		io.Copy(io.Discard, pr) // an oversized line must not block the guest
+	}()
+	// Interrupt on stop, or if the process lingers after its result (a
+	// background server can keep it open).
+	go func() {
+		select {
+		case <-r.interupt:
+			close(interrupt)
+			select {
+			case <-time.After(config.StopGrace):
+				cancel()
+			case <-finished:
+			}
+		case <-gotResult:
+			select {
+			case <-time.After(m.ExitGrace):
+				cancel()
+			case <-finished:
+			}
+		case <-finished:
+		}
+	}()
+
+	var stderr tail
+	code, execErr := vm.Exec(runCtx, sandbox.ExecSpec{
+		Argv: claude.Args(t.SessionID), User: claude.User, Dir: claude.WorkDir, Env: claude.Env(token),
+		Stdin: stdin, Stdout: pw, Stderr: &stderr, Interrupt: interrupt,
+	})
+	pw.Close()
+	<-read
+	turn.Text = red.String(turn.Text)
+	for i := range turn.Questions {
+		q := &turn.Questions[i]
+		leaked = leaked || red.Leaked(q.Question)
+		q.Question = red.String(q.Question)
+		for j := range q.Options {
+			q.Options[j].Label = red.String(q.Options[j].Label)
+			q.Options[j].Description = red.String(q.Options[j].Description)
+		}
+	}
+	if leaked {
+		m.mu.Lock()
+		if live := m.tasks[t.ID]; live != nil {
+			m.emitLocked(live, protocol.Event{Type: protocol.EventWarning, Text: "A sign-in token appeared in Claude's output. Stop the runner and follow the leaked sign-in steps in the README."})
+		}
+		m.mu.Unlock()
+	}
+	if turn.Outcome != "" {
+		return turn, nil
+	}
+	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		return turn, fmt.Errorf("run passed its %s limit", m.RunLength)
+	}
+	return turn, fmt.Errorf("claude ended without a result (exit %d, %v): %s", code, execErr, red.String(string(stderr)))
+}
+
+// tail keeps the last few kilobytes written to it.
+type tail []byte
+
+func (t *tail) Write(p []byte) (int, error) {
+	*t = append(*t, p...)
+	if n := len(*t); n > 4096 {
+		*t = (*t)[n-4096:]
+	}
+	return len(p), nil
+}
+
+// saveTranscripts copies Claude's conversation out for the trace folder. The
+// runner chooses every file name; guest names are never used as paths.
+func (m *Manager) saveTranscripts(ctx context.Context, id string, vm sandbox.VM) {
+	m.mu.Lock()
+	var session string
+	if t := m.tasks[id]; t != nil {
+		session = t.SessionID
+	}
+	m.mu.Unlock()
+	if session == "" {
+		return
+	}
+	// The project folder name is derived from the working folder.
+	p := path.Join(claude.ProjectsDir, strings.ReplaceAll(claude.WorkDir, "/", "-"), session+".jsonl")
+	b, err := vm.ReadFile(ctx, p, maxTraceBytes)
+	if err != nil {
+		m.Log.Warn("no transcript", "task", id, "error", err)
+		return
+	}
+	token, _ := m.Dir.Secret(ClaudeToken)
+	f, err := m.openTrace(id, "conversation.jsonl")
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if f.Truncate(0) == nil {
+		io.WriteString(f, redact.New(token).String(string(b)))
+	}
+}
+
+func (m *Manager) openTrace(id, name string) (*os.File, error) {
+	dir := m.Dir.Path("traces", id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(dir+"/"+name, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+}
+
+func (m *Manager) failLocked(t *Task, why string) {
+	t.State, t.Note = Failed, why
+	m.emitLocked(t, protocol.Event{Type: protocol.EventFailed, Text: why})
+	m.saveLocked(t)
+}
+
+// emitLocked appends to the task's event log, which stands in for the control
+// plane until it exists.
+func (m *Manager) emitLocked(t *Task, e protocol.Event) {
+	t.Events++
+	e.N, e.Time, e.TaskID, e.Attempt = t.Events, time.Now().UTC(), t.ID, t.Attempt
+	if len(e.Text) > maxEventText {
+		e.Text = e.Text[:maxEventText] + "…"
+	}
+	e.Text = redact.New().String(e.Text)
+	f, err := m.openTrace(t.ID, "events.jsonl")
+	if err != nil {
+		m.Log.Error("event log", "error", err)
+		return
+	}
+	defer f.Close()
+	if err := json.NewEncoder(f).Encode(e); err != nil {
+		m.Log.Error("event log", "error", err)
+	}
+}
+
+func (m *Manager) saveLocked(t *Task) error {
+	if m.tasks[t.ID] != t {
+		return nil
+	}
+	err := config.WriteJSON(m.Dir.Path("tasks", t.ID+".json"), t)
+	if err != nil {
+		m.Log.Error("saving task", "task", t.ID, "error", err)
+	}
+	return err
+}

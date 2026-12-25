@@ -1,0 +1,413 @@
+// Command factory is the runner: it runs Claude Code in disposable microVMs on
+// this Mac. Until the control plane exists, tasks come from these commands.
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/exec"
+	"os/signal"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/foobatman/mindstack-factory-runner/internal/config"
+	"github.com/foobatman/mindstack-factory-runner/internal/runner"
+	"github.com/foobatman/mindstack-factory-runner/internal/sandbox/msb"
+	"github.com/foobatman/mindstack-factory-runner/protocol"
+)
+
+const usage = `factory: run Claude Code tasks in disposable microVMs
+
+Set up, once:
+  factory image build              build the microVM image (10 to 20 minutes)
+  factory login                    sign in to Claude
+  factory repo add <owner/name>    approve a repository
+  factory github-token             save a token for private repos and pull requests
+  factory verify                   check the isolation
+  factory doctor                   check this Mac
+
+Run:
+  factory run                      the runner; leave it open in its own terminal
+
+In another terminal:
+  factory task start [-profile node|python|go] <owner/name> "<what to do>"
+  factory task watch <id>          follow progress
+  factory task send <id> "<text>"  follow up
+  factory task answer <id>         answer Claude's questions
+  factory task stop <id>
+  factory task list
+  factory task delete <id>         remove the clone and database; traces stay
+`
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := dispatch(ctx, os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "factory:", err)
+		os.Exit(1)
+	}
+}
+
+func dispatch(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		fmt.Print(usage)
+		return nil
+	}
+	dir, err := config.Open()
+	if err != nil {
+		return err
+	}
+	rest := args[1:]
+	switch args[0] {
+	case "run":
+		return serve(ctx, dir)
+	case "task":
+		return task(ctx, dir, rest)
+	case "repo":
+		return repo(dir, rest)
+	case "github-token":
+		return saveSecret(dir, runner.GitHubToken, "Paste a fine-grained GitHub token limited to the repo (Contents and Pull requests: read and write)")
+	case "logout":
+		err := os.Remove(dir.Path("secrets", runner.ClaudeToken))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	case "login":
+		return login(ctx, dir)
+	case "image":
+		if len(rest) != 1 || rest[0] != "build" {
+			return errors.New("usage: factory image build")
+		}
+		p, err := msb.Setup(ctx, dir)
+		if err != nil {
+			return err
+		}
+		return p.BuildImage(ctx, dir, os.Stdout)
+	case "verify":
+		return verify(ctx, dir, rest)
+	case "doctor":
+		return doctor(ctx, dir)
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+		return nil
+	}
+	return fmt.Errorf("unknown command %q; run factory help", args[0])
+}
+
+func repo(dir config.Dir, args []string) error {
+	cfg, err := dir.Load()
+	if err != nil {
+		return err
+	}
+	switch {
+	case len(args) == 2 && args[0] == "add" && protocol.ValidRepo(args[1]):
+		if !cfg.RepoApproved(args[1]) {
+			cfg.Repos = append(cfg.Repos, args[1])
+		}
+	case len(args) == 2 && args[0] == "remove":
+		cfg.Repos = slices.DeleteFunc(cfg.Repos, func(r string) bool { return strings.EqualFold(r, args[1]) })
+	case len(args) == 1 && args[0] == "list":
+		for _, r := range cfg.Repos {
+			fmt.Println(r)
+		}
+		return nil
+	default:
+		return errors.New("usage: factory repo add|remove <owner/name>, or factory repo list")
+	}
+	return dir.Save(cfg)
+}
+
+// saveSecret reads a secret without echoing it.
+func saveSecret(dir config.Dir, name, prompt string) error {
+	fmt.Print(prompt + ": ")
+	stty := func(arg string) {
+		c := exec.Command("stty", arg)
+		c.Stdin = os.Stdin
+		c.Run()
+	}
+	stty("-echo")
+	defer fmt.Println()
+	defer stty("echo")
+	s, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if s = strings.TrimSpace(s); s == "" {
+		return errors.Join(errors.New("nothing was entered"), err)
+	}
+	return dir.SetSecret(name, s)
+}
+
+// serve runs the task manager and reads commands from the spool folder. It
+// opens no port.
+func serve(ctx context.Context, dir config.Dir) error {
+	lock, err := os.OpenFile(dir.Path("logs", "runner.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return errors.New("the runner is already running")
+	}
+	provider, err := msb.Setup(ctx, dir)
+	if err != nil {
+		return err
+	}
+	if !provider.HasImage(ctx) {
+		return errors.New("no microVM image yet: run factory image build")
+	}
+	logFile, err := os.OpenFile(dir.Path("logs", "runner.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer logFile.Close()
+	log := slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, logFile), nil))
+	mgr, err := runner.New(ctx, runner.Options{Dir: dir, Provider: provider, Log: log})
+	if err != nil {
+		return err
+	}
+	log.Info("runner ready")
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		readSpool(dir, mgr, log)
+		mgr.Tick()
+		select {
+		case <-ctx.Done():
+			log.Info("shutting down microVMs")
+			mgr.Wait()
+			return nil
+		case <-tick.C:
+		}
+	}
+}
+
+type reply struct {
+	Error string `json:"error,omitempty"`
+}
+
+func readSpool(dir config.Dir, mgr *runner.Manager, log *slog.Logger) {
+	entries, err := os.ReadDir(dir.Path("spool")) // sorted by name, so by time
+	if err != nil {
+		log.Error("reading commands", "error", err)
+		return
+	}
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), ".cmd")
+		if !ok {
+			continue
+		}
+		var r reply
+		b, err := os.ReadFile(dir.Path("spool", e.Name()))
+		if err == nil {
+			var c *protocol.Command
+			if c, err = protocol.Decode(b); err == nil {
+				err = mgr.Handle(c)
+				log.Info("command", "type", c.Type, "task", c.TaskID, "error", err)
+			}
+		}
+		if err != nil {
+			r.Error = err.Error()
+		}
+		os.Remove(dir.Path("spool", e.Name()))
+		config.WriteJSON(dir.Path("spool", id+".reply"), r)
+	}
+}
+
+// send hands a command to the running runner and waits for its verdict.
+func send(ctx context.Context, dir config.Dir, c *protocol.Command) error {
+	c.ID = fmt.Sprintf("%020d-%s", time.Now().UnixNano(), randomHex(4))
+	path := dir.Path("spool", c.ID+".cmd")
+	if err := config.WriteJSON(path, c); err != nil {
+		return err
+	}
+	replyPath := dir.Path("spool", c.ID+".reply")
+	deadline := time.After(10 * time.Second)
+	for {
+		var r reply
+		if err := config.ReadJSON(replyPath, &r); err == nil {
+			os.Remove(replyPath)
+			if r.Error != "" {
+				return errors.New(r.Error)
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			os.Remove(path)
+			return ctx.Err()
+		case <-deadline:
+			os.Remove(path)
+			return errors.New("the runner did not respond: is factory run open?")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+var slugRe = regexp.MustCompile(`[^a-z0-9]+`)
+
+func slug(s string) string {
+	s = slugRe.ReplaceAllString(strings.ToLower(s), "-")
+	return strings.Trim(s[:min(len(s), 32)], "-")
+}
+
+func loadTask(dir config.Dir, id string) (runner.Task, error) {
+	var t runner.Task
+	if !protocol.ValidTaskID(id) {
+		return t, fmt.Errorf("invalid task id %q", id)
+	}
+	err := config.ReadJSON(dir.Path("tasks", id+".json"), &t)
+	if errors.Is(err, fs.ErrNotExist) {
+		return t, fmt.Errorf("no task %q", id)
+	}
+	return t, err
+}
+
+func task(ctx context.Context, dir config.Dir, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: factory task start|watch|send|answer|stop|list|delete")
+	}
+	verb, args := args[0], args[1:]
+	switch {
+	case verb == "start":
+		flags := flag.NewFlagSet("start", flag.ContinueOnError)
+		profile := flags.String("profile", "", "package registry to allow: node, python or go")
+		if err := flags.Parse(args); err != nil {
+			return err
+		}
+		if flags.NArg() != 2 {
+			return errors.New(`usage: factory task start [-profile node] <owner/name> "<what to do>"`)
+		}
+		id := "t-" + randomHex(3)
+		c := &protocol.Command{Type: protocol.Start, TaskID: id, Repo: flags.Arg(0), Profile: *profile, Prompt: flags.Arg(1),
+			Branch: strings.TrimSuffix("factory/"+id+"-"+slug(flags.Arg(1)), "-")}
+		if err := send(ctx, dir, c); err != nil {
+			return err
+		}
+		fmt.Println("started", id, "— follow it with: factory task watch", id)
+		return nil
+	case verb == "list":
+		entries, err := os.ReadDir(dir.Path("tasks"))
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if id, ok := strings.CutSuffix(e.Name(), ".json"); ok {
+				if t, err := loadTask(dir, id); err == nil {
+					fmt.Printf("%s  %-8s %s  %s\n", t.ID, t.State, t.Repo, t.Note)
+				}
+			}
+		}
+		return nil
+	case verb == "watch" && len(args) == 1:
+		return watch(ctx, dir, args[0])
+	case verb == "send" && len(args) == 2:
+		return send(ctx, dir, &protocol.Command{Type: protocol.Message, TaskID: args[0], Prompt: args[1]})
+	case verb == "answer" && len(args) == 1:
+		return answer(ctx, dir, args[0])
+	case verb == "stop" && len(args) == 1:
+		return send(ctx, dir, &protocol.Command{Type: protocol.Stop, TaskID: args[0], Reason: "stopped by you"})
+	case verb == "delete" && len(args) == 1:
+		return send(ctx, dir, &protocol.Command{Type: protocol.DeleteTask, TaskID: args[0]})
+	}
+	return errors.New("usage: factory task start|watch|send|answer|stop|list|delete")
+}
+
+// plain strips control characters, so text from Claude cannot drive the terminal.
+func plain(s string) string {
+	return strings.Map(func(r rune) rune {
+		if (r < 32 && r != '\n' && r != '\t') || (r >= 127 && r < 160) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func watch(ctx context.Context, dir config.Dir, id string) error {
+	if _, err := loadTask(dir, id); err != nil {
+		return err
+	}
+	last := 0
+	for {
+		f, err := os.Open(dir.Path("traces", id, "events.jsonl"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err == nil {
+			d := json.NewDecoder(f)
+			for {
+				var e protocol.Event
+				if d.Decode(&e) != nil {
+					break
+				}
+				if e.N <= last {
+					continue
+				}
+				last = e.N
+				fmt.Printf("%s %-9s %s\n", e.Time.Local().Format(time.TimeOnly), e.Type, plain(e.Text))
+				if e.Type == protocol.EventQuestion {
+					printQuestions(e.Questions)
+					fmt.Println("answer with: factory task answer", id)
+				}
+			}
+			f.Close()
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func printQuestions(qs []protocol.Question) {
+	for _, q := range qs {
+		fmt.Println("\n" + plain(q.Question))
+		for i, o := range q.Options {
+			fmt.Printf("  %d. %s  %s\n", i+1, plain(o.Label), plain(o.Description))
+		}
+	}
+}
+
+func answer(ctx context.Context, dir config.Dir, id string) error {
+	t, err := loadTask(dir, id)
+	if err != nil {
+		return err
+	}
+	if t.Question == nil {
+		return errors.New("no question is open")
+	}
+	in := bufio.NewReader(os.Stdin)
+	answers := map[string]string{}
+	for _, q := range t.Question.Questions {
+		printQuestions([]protocol.Question{q})
+		fmt.Print("number, or your own answer: ")
+		s, err := in.ReadString('\n')
+		if s = strings.TrimSpace(s); s == "" {
+			return errors.Join(errors.New("no answer"), err)
+		}
+		if n, err := strconv.Atoi(s); err == nil && n >= 1 && n <= len(q.Options) {
+			s = q.Options[n-1].Label
+		}
+		answers[q.Question] = s
+	}
+	return send(ctx, dir, &protocol.Command{Type: protocol.Answer, TaskID: id, QuestionID: t.Question.ID, Answers: answers})
+}

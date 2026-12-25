@@ -1,0 +1,307 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/foobatman/mindstack-factory-runner/internal/config"
+	"github.com/foobatman/mindstack-factory-runner/internal/sandbox"
+	"github.com/foobatman/mindstack-factory-runner/protocol"
+)
+
+const token = "sk-ant-oat01-test-token-value"
+
+// fake is a provider whose claude process is a Go function.
+type fake struct {
+	mu      sync.Mutex
+	created int
+	stopped int
+	stdins  []string
+	files   map[string]string
+	claude  func(f *fake, e sandbox.ExecSpec) (int, error)
+}
+
+func (f *fake) Create(context.Context, sandbox.Spec) (sandbox.VM, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.created++
+	return f, nil
+}
+func (f *fake) RemoveVolume(context.Context, string) error { return nil }
+func (f *fake) Cleanup(context.Context, string) error      { return nil }
+func (f *fake) Exec(ctx context.Context, e sandbox.ExecSpec) (int, error) {
+	if e.Argv[0] != "claude" {
+		return 0, nil
+	}
+	f.mu.Lock()
+	f.stdins = append(f.stdins, string(e.Stdin))
+	f.mu.Unlock()
+	return f.claude(f, e)
+}
+func (f *fake) ReadFile(context.Context, string, int64) ([]byte, error) { return nil, os.ErrNotExist }
+func (f *fake) WriteFile(_ context.Context, p string, b []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.files == nil {
+		f.files = map[string]string{}
+	}
+	f.files[p] = string(b)
+	return nil
+}
+func (f *fake) Stop(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stopped++
+	return nil
+}
+
+func result(w io.Writer, fields string) {
+	fmt.Fprintf(w, `{"type":"result","subtype":"success","session_id":"sess-1",%s}`+"\n", fields)
+}
+
+func ok(_ *fake, e sandbox.ExecSpec) (int, error) {
+	result(e.Stdout, `"result":"all done, token was `+token+`"`)
+	return 0, nil
+}
+
+const ask = `"stop_reason":"tool_deferred","deferred_tool_use":{"id":"toolu_1","name":"AskUserQuestion","input":{"questions":[{"question":"Which?","options":[{"label":"a"},{"label":"b"}]}]}}`
+
+func setup(t *testing.T, f *fake, hold time.Duration) *Manager {
+	t.Helper()
+	t.Setenv("FACTORY_HOME", t.TempDir())
+	dir, err := config.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir.Save(config.Config{Repos: []string{"o/r"}})
+	dir.SetSecret(ClaudeToken, token)
+	ctx, cancel := context.WithCancel(context.Background())
+	m, err := New(ctx, Options{Dir: dir, Provider: f, QuestionHold: hold, ExitGrace: time.Second,
+		Memory: func() (uint64, uint64, error) { return 16 << 10, 12 << 10, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); m.Wait() })
+	return m
+}
+
+func start(id string) *protocol.Command {
+	return &protocol.Command{Type: protocol.Start, TaskID: id, Repo: "o/r", Branch: "factory/" + id, Prompt: "do " + id}
+}
+
+func wait(t *testing.T, m *Manager, id string, want State) Task {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		for _, task := range m.Tasks() {
+			m.mu.Lock()
+			busy := m.active[id] != nil
+			m.mu.Unlock()
+			if task.ID == id && task.State == want && (!busy || want == Waiting || want == Running) {
+				return task
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("task %s never became %s: %+v", id, want, m.Tasks())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func events(m *Manager, id string) string {
+	b, _ := os.ReadFile(m.Dir.Path("traces", id, "events.jsonl"))
+	return string(b)
+}
+
+func TestRunsAndFollowsUp(t *testing.T) {
+	f := &fake{claude: ok}
+	m := setup(t, f, time.Second)
+	if err := m.Handle(start("t1")); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, m, "t1", Idle)
+	if strings.Contains(events(m, "t1"), token) {
+		t.Error("token reached the event log")
+	}
+	if !strings.Contains(events(m, "t1"), "sign-in token appeared") {
+		t.Error("leak was not flagged")
+	}
+	if err := m.Handle(&protocol.Command{Type: protocol.Message, TaskID: "t1", Prompt: "also this"}); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, m, "t1", Idle)
+	if f.created != 2 || f.stopped != 2 || f.stdins[1] != "also this" {
+		t.Errorf("created=%d stopped=%d stdins=%q", f.created, f.stopped, f.stdins)
+	}
+}
+
+func TestRejects(t *testing.T) {
+	m := setup(t, &fake{claude: ok}, time.Second)
+	other := start("t1")
+	other.Repo = "o/other"
+	login := start("t2")
+	login.Profile = "login"
+	for _, c := range []*protocol.Command{other, login, {Type: protocol.Stop, TaskID: "nope"}} {
+		if m.Handle(c) == nil {
+			t.Errorf("accepted %+v", c)
+		}
+	}
+}
+
+func asksOnce(f *fake, e sandbox.ExecSpec) (int, error) {
+	f.mu.Lock()
+	_, answered := f.files["/run/factory/answers/toolu_1.json"]
+	f.mu.Unlock()
+	if answered {
+		result(e.Stdout, `"result":"thanks"`)
+	} else {
+		result(e.Stdout, ask)
+	}
+	return 0, nil
+}
+
+func answer(a string) *protocol.Command {
+	return &protocol.Command{Type: protocol.Answer, TaskID: "t1", QuestionID: "toolu_1", Answers: map[string]string{"Which?": a}}
+}
+
+// Both a quick answer (same microVM) and a late one (new microVM) resume.
+func TestQuestion(t *testing.T) {
+	for name, c := range map[string]struct {
+		hold     time.Duration
+		machines int
+	}{"quick": {time.Minute, 1}, "late": {10 * time.Millisecond, 2}} {
+		t.Run(name, func(t *testing.T) {
+			f := &fake{claude: asksOnce}
+			m := setup(t, f, c.hold)
+			m.Handle(start("t1"))
+			if name == "late" {
+				wait(t, m, "t1", Waiting)
+				deadline := time.Now().Add(2 * time.Second)
+				for {
+					m.mu.Lock()
+					n := len(m.active)
+					m.mu.Unlock()
+					if n == 0 {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("slot not freed")
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			} else {
+				wait(t, m, "t1", Waiting)
+			}
+			if m.Handle(answer("sk-ant-oat01-aaaaaaaaaaaa")) == nil {
+				t.Error("accepted a secret as an answer")
+			}
+			if err := m.Handle(answer("a")); err != nil {
+				t.Fatal(err)
+			}
+			if m.Handle(answer("b")) == nil {
+				t.Error("accepted a second answer")
+			}
+			wait(t, m, "t1", Idle)
+			if f.created != c.machines || f.stdins[1] != "" {
+				t.Errorf("machines=%d stdins=%q", f.created, f.stdins)
+			}
+			var got map[string]string
+			json.Unmarshal([]byte(f.files["/run/factory/answers/toolu_1.json"]), &got)
+			if got["Which?"] != "a" {
+				t.Error("wrong answer written", got)
+			}
+		})
+	}
+}
+
+func hang(_ *fake, e sandbox.ExecSpec) (int, error) {
+	<-e.Interrupt
+	return 130, nil
+}
+
+func TestStopAndSlotLimit(t *testing.T) {
+	m := setup(t, &fake{claude: hang}, time.Second)
+	dir := m.Dir
+	dir.Save(config.Config{Repos: []string{"o/r"}, TaskLimit: 1})
+	m.Handle(start("t1"))
+	m.Handle(start("t2"))
+	wait(t, m, "t1", Running)
+	wait(t, m, "t2", Queued)
+	if err := m.Handle(&protocol.Command{Type: protocol.Stop, TaskID: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, m, "t1", Stopped)
+	wait(t, m, "t2", Running)
+	m.Handle(&protocol.Command{Type: protocol.Stop, TaskID: "t2"})
+	wait(t, m, "t2", Stopped)
+}
+
+func TestFailsAfterTwoAttempts(t *testing.T) {
+	f := &fake{claude: func(*fake, sandbox.ExecSpec) (int, error) { return 1, nil }}
+	m := setup(t, f, time.Second)
+	m.Handle(start("t1"))
+	wait(t, m, "t1", Failed)
+	if len(f.stdins) != 2 {
+		t.Errorf("attempts=%d", len(f.stdins))
+	}
+}
+
+func TestUsageLimitPausesWithoutUsingAnAttempt(t *testing.T) {
+	f := &fake{claude: func(_ *fake, e sandbox.ExecSpec) (int, error) {
+		result(e.Stdout, `"is_error":true,"result":"Claude usage limit reached|4000000000"`)
+		return 1, nil
+	}}
+	m := setup(t, f, time.Second)
+	m.Handle(start("t1"))
+	task := wait(t, m, "t1", Queued)
+	if task.Attempts != 0 || len(task.Pending) != 1 || len(f.stdins) != 1 {
+		t.Errorf("%+v calls=%d", task, len(f.stdins))
+	}
+}
+
+// A follow-up sent during a run must not reach Claude before the answer.
+func TestFollowUpWaitsForAnswer(t *testing.T) {
+	release := make(chan struct{})
+	f := &fake{claude: func(f *fake, e sandbox.ExecSpec) (int, error) {
+		f.mu.Lock()
+		first := len(f.stdins) == 1
+		f.mu.Unlock()
+		if first {
+			<-release
+		}
+		return asksOnce(f, e)
+	}}
+	m := setup(t, f, 10*time.Millisecond)
+	m.Handle(start("t1"))
+	wait(t, m, "t1", Running)
+	// The start prompt has been taken, so this queues behind it.
+	for len(m.Tasks()[0].Pending) != 0 {
+		time.Sleep(time.Millisecond)
+	}
+	m.mu.Lock()
+	m.tasks["t1"].Pending = append(m.tasks["t1"].Pending, Input{Text: "and also this"})
+	m.mu.Unlock()
+	close(release)
+	wait(t, m, "t1", Waiting)
+	time.Sleep(100 * time.Millisecond)
+	f.mu.Lock()
+	calls := len(f.stdins)
+	f.mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("claude ran %d times while a question was open", calls)
+	}
+	if err := m.Handle(answer("a")); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, m, "t1", Idle)
+	if len(f.stdins) != 3 || f.stdins[1] != "" || f.stdins[2] != "and also this" {
+		t.Errorf("stdins=%q", f.stdins)
+	}
+}

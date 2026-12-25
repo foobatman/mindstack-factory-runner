@@ -1,1 +1,80 @@
-# Mindstack Factory Runner
+# Mindstack factory runner
+
+Runs Claude Code on your own Mac inside disposable Linux microVMs
+([microsandbox](https://github.com/superradcompany/microsandbox) 0.8.7). This is
+the runner and microVM from the V1 spec. The control plane, Slack and Linear are
+not built yet, so you drive it from the terminal. The task breakdown is in
+[docs/tasks.md](docs/tasks.md).
+
+> **Status:** unit tests pass on Linux. Nothing has booted a microVM yet. Run
+> `factory verify` and get every check to pass before giving it real work.
+
+## You need
+
+- An Apple silicon Mac (Linux with KVM should also work)
+- Go 1.24 or later and the Xcode command line tools: `brew install go`, `xcode-select --install`
+- About 20 GB of free disk and a Claude subscription
+
+## Set up
+
+```sh
+make build
+./factory image build          # 10 to 20 minutes, a guess until timed
+./factory login                # open the address it prints, paste the code, then paste the token
+./factory repo add you/repo
+./factory github-token         # needed for private repos and pull requests
+./factory verify -repo you/repo
+./factory doctor
+```
+
+For the GitHub token, create a
+[fine-grained token](https://github.com/settings/personal-access-tokens/new)
+limited to the repo, with Contents and Pull requests set to read and write.
+
+## Run a task
+
+In one terminal: `./factory run`. In another:
+
+```sh
+./factory task start -profile node you/repo "Fix the date bug on the invoice page"
+./factory task watch t-1a2b3c
+./factory task answer t-1a2b3c              # when Claude asks something
+./factory task send t-1a2b3c "Also add a test"
+./factory task stop t-1a2b3c
+```
+
+Everything is kept in `~/.Mindstack-factory`. Each task's conversation and events
+are under `traces/<task id>/`. They contain your code, so keep FileVault on.
+
+## What the microVM can reach
+
+Deny by default, in both directions. No Mac folder is shared and no port is
+published.
+
+| Profile | Sites (HTTPS only) |
+| --- | --- |
+| always | Anthropic, GitHub and its download hosts |
+| `node` | npm and Yarn registries |
+| `python` | PyPI |
+| `go` | the Go module proxy |
+
+GitHub and the registries are inspected. Anthropic is not. Your GitHub token stays
+on the Mac: the microVM holds a placeholder that the filter replaces on requests
+to GitHub.
+
+## Differences from the spec
+
+- **No auto mode.** Claude Code 2.1.358 forces the default permission mode when
+  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` is set, which is what keeps the Claude token
+  away from the commands Claude runs. The runner keeps the scrub, allows the
+  tools by name inside the microVM and refuses every other permission request.
+- **The image is built on the Mac**, by setting up an Ubuntu microVM and
+  exporting it, so Docker is not needed. Ubuntu packages are not version-pinned.
+- **The GitHub token is your own**, until the control plane issues one-hour tokens.
+- **The guest helper is a short Python script**, not Go.
+
+## If your Claude sign-in may have leaked
+
+Stop the runner, choose "Log out of all devices" in your Claude settings, run
+`factory logout`, delete the task volumes with `factory task delete`, and sign in
+again.
