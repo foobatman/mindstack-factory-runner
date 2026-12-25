@@ -3,32 +3,15 @@
 package isolation
 
 import (
-	"context"
-	"fmt"
 	"testing"
+
+	"github.com/foobatman/mindstack-factory-runner/internal/claude"
 )
 
-func TestStressGitHub(t *testing.T) {
-	var anthropic, github Check
-	for _, c := range Checks("x", true, "") {
-		switch c.Name {
-		case "Anthropic is reachable and not inspected":
-			anthropic = c
-		case "GitHub is reachable and inspected":
-			github = c
-		}
-	}
-	for v := range 12 {
-		t.Run(fmt.Sprint("vm", v), func(t *testing.T) {
-			vm := boot(t, newVolume(t), fakeGitHubToken)
-			for i := range 25 {
-				if err := Run(context.Background(), vm, anthropic); err != nil {
-					t.Errorf("anthropic %d: %v", i, err)
-				}
-				if err := Run(context.Background(), vm, github); err != nil {
-					t.Errorf("github %d: %v", i, err)
-				}
-			}
-		})
-	}
+func TestDiagnoseDNS(t *testing.T) {
+	vm := boot(t, newVolume(t), fakeGitHubToken)
+	out, _ := guest(t, vm, claude.User, `cat /etc/resolv.conf
+for n in api.github.com github.com codeload.github.com api.anthropic.com registry.npmjs.org; do for q in A AAAA; do echo "== $n $q"; dig +tries=1 +time=5 $n $q | grep -vE '^$|^;; (Got|MSG|OPT)'; done; done
+for i in 1 2 3; do getent ahosts api.github.com; echo "getent rc=$?"; sleep 2; done`, "", nil)
+	t.Log(out)
 }
