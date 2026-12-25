@@ -34,4 +34,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - run: make build
       - run: ./factory image build
+      # This machine has no desktop keyring. Only the tests' made-up GitHub
+      # token is stored, so microsandbox may keep it in a private file.
       - run: make integration
+        env:
+          MSB_SECRET_STORE: file
