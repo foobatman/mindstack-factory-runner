@@ -81,9 +81,11 @@ own credentials. Never ask for them, type them or read them for the developer.
 | `make integration` | Boots real microVMs and checks isolation | Any change to the sandbox, network, image, harness or a pinned version |
 | `./factory image build` | Rebuilds the guest image | After anything in `internal/image` changes |
 | `go test -run TestName ./internal/runner` | One test | While working |
+| `./factory status`, `./factory logs` | Whether a runner is up, and what it did | Before stopping one |
 
-Stop `factory run` before `make integration`: a starting runner removes every
-`mf-` microVM.
+Stop the runner before `make integration`: a starting runner removes every
+`mf-` microVM. It may be running in the background (`factory status`). Never
+stop a runner the developer is using without asking.
 
 GitHub Actions:
 
@@ -92,7 +94,10 @@ GitHub Actions:
 - `build.yml`, on every branch push: `make test` and `make dist` on an Apple
   silicon Mac; the binary is kept with the run for 14 days. On `main` it also
   runs `test.yml` and then publishes a release candidate, `v<VERSION>-rc.<run>`.
-  The number comes from the `VERSION` file.
+  The number comes from the `VERSION` file. It also updates the `factory-rc`
+  Homebrew formula.
+- `release.yml`, started by hand on `main`: publishes `v<VERSION>` and updates
+  the `factory` formula. See [docs/homebrew.md](docs/homebrew.md).
 
 ## 4. Layout
 
@@ -106,6 +111,7 @@ GitHub Actions:
 | `internal/image/` | Files baked into the guest image |
 | `internal/isolation/` | Isolation checks, used by `factory verify` and the integration tests |
 | `internal/config/` | The runner's folder, release limits, memory |
+| `packaging/homebrew/` | Formula generator and tap publishing |
 
 At run time everything lives in `~/.mindstack-factory`. `FACTORY_HOME` moves it;
 unit tests use that, and integration tests use whichever folder holds the image.

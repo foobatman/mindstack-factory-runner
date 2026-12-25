@@ -48,7 +48,11 @@ tests pass on Linux. "Proved" means it was seen working for real.
 - C5 Network request log in the trace folder; 20 GB trace warning
 - C6 Per-repo `.factory/config.yml` limits (memory, extra sites)
 - C7 Delete clones 7 days after a task closes; close quiet tasks after 14 days
-- C8 Signed and notarized installer, start at login, signed updates with rollback
+- C8 Signed and notarized installer, start at login, signed updates with rollback.
+  Start at login is done through Homebrew ([homebrew.md](homebrew.md)):
+  `factory setup`, `status`, `logs`, a waiting background runner and a question
+  notification. Still to do: signing, and updates that apply and roll back
+  themselves
 - C9 Prebuilt guest image: the release pipeline builds it once for ARM and Intel,
   runs `make integration` on it, and publishes it by digest. Laptops download it
   during setup, before `factory login`, and in the background when an update
@@ -57,9 +61,9 @@ tests pass on Linux. "Proved" means it was seen working for real.
   sign in to it. Until then each laptop runs `factory image build` once.
 - C10 Build and release workflows in GitHub Actions: every branch push builds
   the Mac binary and every push to `main` also makes a release candidate
-  (written, `.github/workflows/build.yml`). Still to do: a
-  release is started by hand and publishes the binaries with checksums and the
-  C9 image under one version, so users install without building from source. The
+  (written, `.github/workflows/build.yml`), and a release is
+  started by hand (`release.yml`), with Homebrew formulas for both. Still to do:
+  the release also publishes the C9 image under the same version. The
   Mac binary is signed and notarized (needs an Apple Developer account). To
   settle first: how to build and test the ARM image on a hosted runner, which
   may have no virtualization.

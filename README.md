@@ -22,6 +22,17 @@ not built yet, so you drive it from the terminal. The task breakdown is in
 checks isolation; see [CLAUDE.md](CLAUDE.md). How it works:
 [docs/architecture.md](docs/architecture.md).
 
+## Install with Homebrew
+
+Once the tap is published (see [docs/homebrew.md](docs/homebrew.md), which also
+covers the background runner):
+
+```sh
+brew install foobatman/tap/factory-rc
+factory setup
+brew services start factory-rc
+```
+
 ## Get the binary
 
 Each push to `main` publishes a release candidate for Apple silicon under
@@ -40,6 +51,8 @@ browser. Every branch push also keeps its binary with the run, under Actions, fo
 
 ## Set up
 
+`./factory setup` does all of this, skipping what is already done. Step by step:
+
 ```sh
 ./factory image build          # about 4 minutes on a MacBook Air
 ./factory login                # open the address it prints, paste the code, then paste the token
@@ -55,7 +68,8 @@ limited to the repo, with Contents and Pull requests set to read and write.
 
 ## Run a task
 
-In one terminal: `./factory run`. In another:
+Keep the runner up with `./factory run` in its own terminal, or in the background
+with Homebrew. Then:
 
 ```sh
 ./factory task start -profile node you/repo "Fix the date bug on the invoice page"
@@ -63,6 +77,8 @@ In one terminal: `./factory run`. In another:
 ./factory task answer t-1a2b3c              # when Claude asks something
 ./factory task send t-1a2b3c "Also add a test"
 ./factory task stop t-1a2b3c
+./factory status
+./factory logs -f
 ```
 
 Everything is kept in `~/.mindstack-factory`. Each task's conversation and events
