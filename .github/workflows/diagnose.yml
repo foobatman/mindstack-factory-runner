@@ -16,13 +16,14 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: sudo chmod 666 /dev/kvm
-      - name: Host DNS
-        run: |
-          cat /etc/resolv.conf /etc/hosts
-          for n in api.github.com github.com api.anthropic.com; do for q in A AAAA; do echo "== $n $q"; dig +tries=1 +time=5 $n $q | grep -v '^$'; done; done
-          resolvectl status || true
       - run: make build
       - run: ./factory image build
+      # Some GitHub machines resolve api.github.com to 127.0.0.2, a proxy of
+      # their own. microsandbox rightly refuses loopback addresses in DNS
+      # answers, so use the machine's ordinary resolver, listed next.
+      - run: sudo sed -i --follow-symlinks '/^nameserver 127\.0\.0\.100$/d' /etc/resolv.conf
       - run: go test -tags integration -count=1 -v -timeout 15m -run "TestDiagnoseDNS|TestChecks" ./internal/isolation
         env:
           MSB_SECRET_STORE: file
+      - run: cat /etc/resolv.conf; dig +short @127.0.0.100 api.github.com A; echo --; dig +short api.github.com A
+        if: always()
