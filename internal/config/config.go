@@ -138,6 +138,8 @@ func WriteJSON(path string, v any) error {
 	return writeFile(path, append(b, '\n'))
 }
 
+// writeFile writes through a temporary file, so readers never see a partial one.
+// The file is readable only by its owner.
 func writeFile(path string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*") // mode 0600
 	if err != nil {

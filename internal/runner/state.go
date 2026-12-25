@@ -10,6 +10,7 @@ import (
 // State is where a task is in its life.
 type State string
 
+// The states a task moves through. See docs/architecture.md.
 const (
 	Queued  State = "queued"
 	Running State = "running"

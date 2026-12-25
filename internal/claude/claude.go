@@ -13,6 +13,7 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
+// Who Claude runs as, and where things live in the guest.
 const (
 	User      = "factory"
 	WorkDir   = "/task/work"
@@ -94,6 +95,7 @@ func Prompt(text string, context []protocol.Quote) string {
 // Outcome classifies how a turn ended.
 type Outcome string
 
+// The ways a turn can end.
 const (
 	Done       Outcome = "done"
 	Asked      Outcome = "asked"
@@ -115,6 +117,7 @@ type Turn struct {
 	LimitReset     time.Time
 }
 
+// line is the part of a stream-json event the runner reads.
 type line struct {
 	Type           string `json:"type"`
 	Subtype        string `json:"subtype"`
@@ -183,6 +186,7 @@ func (t *Turn) Parse(raw []byte) (progress string) {
 	return ""
 }
 
+// result classifies the final event of a turn.
 func (t *Turn) result(l line) {
 	t.Text, t.CostUSD, t.Denials = l.Result, l.TotalCostUSD, len(l.PermissionDenials)
 	switch {
@@ -212,6 +216,7 @@ func (t *Turn) result(l line) {
 	}
 }
 
+// validQuestions bounds what a question from the guest may look like.
 func validQuestions(q []protocol.Question) bool {
 	if len(q) == 0 || len(q) > 4 {
 		return false

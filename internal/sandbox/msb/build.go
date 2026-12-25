@@ -103,6 +103,7 @@ type checked struct {
 	err error
 }
 
+// Write implements io.Writer and keeps the first error.
 func (c *checked) Write(p []byte) (int, error) {
 	if c.err != nil {
 		return 0, c.err

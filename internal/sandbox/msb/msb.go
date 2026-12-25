@@ -126,6 +126,7 @@ func (p *Provider) Cleanup(ctx context.Context, prefix string) error {
 	}
 }
 
+// vm is one running microsandbox machine.
 type vm struct{ sb *m.Sandbox }
 
 // Exec runs a process over microsandbox's own channel; no port is involved.
@@ -208,6 +209,7 @@ func (v *vm) ReadFile(ctx context.Context, path string, max int64) ([]byte, erro
 	return v.sb.FS().Read(ctx, path)
 }
 
+// WriteFile writes a guest file as root.
 func (v *vm) WriteFile(ctx context.Context, path string, data []byte) error {
 	return v.sb.FS().Write(ctx, path, data)
 }

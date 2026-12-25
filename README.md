@@ -16,6 +16,12 @@ not built yet, so you drive it from the terminal. The task breakdown is in
 - Go 1.24 or later and the Xcode command line tools: `brew install go`, `xcode-select --install`
 - About 20 GB of free disk and a Claude subscription
 
+## Tests
+
+`make test` runs the unit tests. `make integration` boots real microVMs and
+checks isolation; see [CLAUDE.md](CLAUDE.md). How it works:
+[docs/architecture.md](docs/architecture.md).
+
 ## Set up
 
 ```sh

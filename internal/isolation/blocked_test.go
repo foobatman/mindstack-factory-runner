@@ -1,4 +1,4 @@
-package main
+package isolation
 
 import (
 	"os/exec"

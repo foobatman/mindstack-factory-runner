@@ -23,6 +23,7 @@ const (
 	vmPrefix = "mf-"
 	// ClaudeToken and GitHubToken are the names of the stored secrets.
 	ClaudeToken = "claude-token"
+	// GitHubToken is used when a command brings no token of its own.
 	GitHubToken = "github-token"
 
 	maxLine       = 4 << 20
@@ -378,6 +379,7 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 // tail keeps the last few kilobytes written to it.
 type tail []byte
 
+// Write implements io.Writer.
 func (t *tail) Write(p []byte) (int, error) {
 	*t = append(*t, p...)
 	if n := len(*t); n > 4096 {
@@ -450,6 +452,7 @@ func (m *Manager) emitLocked(t *Task, e protocol.Event) {
 	}
 }
 
+// saveLocked persists a task, unless it has been deleted. The caller holds m.mu.
 func (m *Manager) saveLocked(t *Task) error {
 	if m.tasks[t.ID] != t {
 		return nil

@@ -5,6 +5,7 @@ import "time"
 // EventType names what the runner reports about one attempt.
 type EventType string
 
+// The kinds of event.
 const (
 	EventQueued   EventType = "queued"
 	EventStarted  EventType = "started"
