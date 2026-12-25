@@ -121,14 +121,6 @@ func tryReady(ctx context.Context, dir config.Dir, wait bool) (runnerLock *os.Fi
 		return nil, nil, err
 	}
 	defer during.Close()
-	if runnerLock, err = lockRunner(dir); err != nil {
-		return nil, nil, err
-	}
-	defer func() {
-		if err != nil {
-			runnerLock.Close()
-		}
-	}()
 	if p, err = msb.Setup(ctx, dir); err != nil {
 		return nil, nil, err
 	}
@@ -138,6 +130,10 @@ func tryReady(ctx context.Context, dir config.Dir, wait bool) (runnerLock *os.Fi
 	}
 	if len(m) > 0 && (wait || !p.HasImage(ctx)) {
 		return nil, nil, fmt.Errorf("missing %s: run factory setup", strings.Join(m, ", "))
+	}
+	// Taken last, so a runner that is only waiting does not look like one.
+	if runnerLock, err = lockRunner(dir); err != nil {
+		return nil, nil, err
 	}
 	return runnerLock, p, nil
 }
@@ -283,6 +279,8 @@ func status(ctx context.Context, dir config.Dir) error {
 	switch running, _ := os.ReadFile(dir.Path("logs", "runner.version")); {
 	case !runnerRunning(dir):
 		fmt.Println("runner: not running")
+	case len(running) == 0: // a runner from before it recorded its version
+		fmt.Println("runner: running an older version: restart it")
 	case strings.TrimSpace(string(running)) != version:
 		fmt.Printf("runner: running an older or different version (%s, installed %s): restart it\n",
 			strings.TrimSpace(string(running)), version)

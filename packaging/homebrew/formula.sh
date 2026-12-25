@@ -6,8 +6,10 @@ name=$1 tag=$2 sums=$3
 base=${4:-https://github.com/foobatman/mindstack-factory-runner/releases/download/$tag}
 
 case $name in
-  factory) class=Factory other=factory-rc ;;
-  factory-rc) class=FactoryRc other=factory ;;
+  # Only the stable formula declares the conflict: naming "factory" before its
+  # first release would be an error. Homebrew checks it from either side.
+  factory) class=Factory conflict='conflicts_with "factory-rc", because: "both install the factory command"' ;;
+  factory-rc) class=FactoryRc conflict= ;;
   *) echo "unknown formula $name" >&2; exit 1 ;;
 esac
 # The tag and checksum go into Ruby source, so accept only what they should be.
@@ -28,7 +30,7 @@ class $class < Formula
   depends_on arch: :arm64
   depends_on :macos
 
-  conflicts_with "$other", because: "both install the factory command"
+  $conflict
 
   def install
     bin.install "factory"

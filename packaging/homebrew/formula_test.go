@@ -20,7 +20,7 @@ func TestFormula(t *testing.T) {
 	}
 	for _, want := range []string{"class FactoryRc < Formula", `sha256 "` + sha + `"`, `version "1.2.3-rc.4"`,
 		"releases/download/v1.2.3-rc.4/factory-v1.2.3-rc.4-darwin-arm64.tar.gz", `"run", "--wait"`, "stop_timeout 90",
-		`conflicts_with "factory",`, `#{bin}/factory version`} {
+		`#{bin}/factory version`} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
