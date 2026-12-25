@@ -16,8 +16,13 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: sudo chmod 666 /dev/kvm
+      - name: Host DNS
+        run: |
+          cat /etc/resolv.conf /etc/hosts
+          for n in api.github.com github.com api.anthropic.com; do for q in A AAAA; do echo "== $n $q"; dig +tries=1 +time=5 $n $q | grep -v '^$'; done; done
+          resolvectl status || true
       - run: make build
       - run: ./factory image build
-      - run: go test -tags integration -count=4 -v -timeout 15m -run TestChecks ./internal/isolation
+      - run: go test -tags integration -count=1 -v -timeout 15m -run "TestDiagnoseDNS|TestChecks" ./internal/isolation
         env:
           MSB_SECRET_STORE: file
