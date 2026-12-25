@@ -37,7 +37,7 @@ func Checks(canary string, token bool, repo string) []Check {
 		{"Mac files are not visible", fmt.Sprintf("test ! -e /Users && ! grep -rqs %s /task /mnt /media /tmp /home 2>/dev/null && ! grep -Eq 'virtiofs.*/Users' /proc/mounts", canary)},
 		{"Claude cannot use sudo", "! sudo -n true 2>/dev/null"},
 		{"Anthropic is reachable and not inspected", "curl -sS -o /dev/null --max-time 15 https://api.anthropic.com/ && ! curl -sv -o /dev/null --max-time 15 https://api.anthropic.com/ 2>&1 | grep -i 'issuer:.*microsandbox'"},
-		{"GitHub is reachable and inspected", "curl -sv -o /dev/null --max-time 15 https://api.github.com/ 2>&1 | grep -i 'issuer:.*microsandbox'"},
+		{"GitHub is reachable and inspected", `out=$(curl -sv -o /dev/null --max-time 15 https://api.github.com/ 2>&1); grep -i 'issuer:.*microsandbox' <<<"$out" || { grep '^[*]' <<<"$out"; exit 1; }`},
 		{"unlisted site is refused", refused("https://example.com/")},
 		{"plain HTTP is refused", refused("http://example.com/")},
 		{"direct IP address is refused", refused("https://1.1.1.1/", "-k")},
