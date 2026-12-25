@@ -30,6 +30,9 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
+// version is set at build time by "make build VERSION=...".
+var version = "dev"
+
 const usage = `factory: run Claude Code tasks in disposable microVMs
 
 Set up, once:
@@ -39,6 +42,7 @@ Set up, once:
   factory github-token             save a token for private repos and pull requests
   factory verify                   check the isolation
   factory doctor                   check this Mac
+  factory version                  print the version
 
 Run:
   factory run                      the runner; leave it open in its own terminal
@@ -66,6 +70,10 @@ func main() {
 func dispatch(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		fmt.Print(usage)
+		return nil
+	}
+	if args[0] == "version" {
+		fmt.Println(version)
 		return nil
 	}
 	dir, err := config.Open()

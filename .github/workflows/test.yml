@@ -1,8 +1,7 @@
 name: test
 on:
-  push:
-    branches: [main, factory-mac-fixes]
   pull_request:
+  workflow_call: # from build.yml, before a release candidate
   workflow_dispatch:
 
 permissions:

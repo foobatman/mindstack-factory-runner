@@ -55,7 +55,8 @@ tests pass on Linux. "Proved" means it was seen working for real.
   rollout to all eight (E2). Open: where the image is stored, and how runners
   sign in to it. Until then each laptop runs `factory image build` once.
 - C10 Build and release workflows in GitHub Actions: every branch push builds
-  the runner binaries; every push to `main` also makes a release candidate; a
+  the Mac binary and every push to `main` also makes a release candidate
+  (written, `.github/workflows/build.yml`). Still to do: a
   release is started by hand and publishes the binaries with checksums and the
   C9 image under one version, so users install without building from source. The
   Mac binary is signed and notarized (needs an Apple Developer account). To

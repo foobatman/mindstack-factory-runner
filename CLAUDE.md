@@ -85,8 +85,14 @@ own credentials. Never ask for them, type them or read them for the developer.
 Stop `factory run` before `make integration`: a starting runner removes every
 `mf-` microVM.
 
-GitHub Actions (`.github/workflows/test.yml`) runs `make test` and, on Linux with
-KVM, `make integration`. It does not cover Apple silicon.
+GitHub Actions:
+
+- `test.yml`, on pull requests: `make test` and, on Linux with KVM,
+  `make integration`. It does not cover microVMs on Apple silicon.
+- `build.yml`, on every branch push: `make test` and `make dist` on an Apple
+  silicon Mac; the binary is kept with the run for 14 days. On `main` it also
+  runs `test.yml` and then publishes a release candidate, `v<VERSION>-rc.<run>`.
+  The number comes from the `VERSION` file.
 
 ## 4. Layout
 
