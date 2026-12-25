@@ -143,6 +143,7 @@ unit tests use that, and integration tests use whichever folder holds the image.
 | --- | --- |
 | Build errors such as `undefined: MountSpec` in microsandbox | cgo is off. Install a C compiler; set `CGO_ENABLED=1` |
 | `no microVM image` | Run `./factory image build` |
+| `an image build is already running` | Wait for the other build, or stop it |
 | A microVM will not start on Linux | No KVM, or your user cannot write `/dev/kvm` |
 | `failed to store secret` with a DBus error | Linux with no desktop keyring. For tests, `MSB_SECRET_STORE=file make integration` keeps the made-up token in a private file |
 | A blocked site answers with `403 network_policy_denied` | Expected: the filter replies instead of closing the connection |

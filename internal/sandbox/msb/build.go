@@ -7,11 +7,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
 	"runtime"
+	"syscall"
 	"time"
 
 	m "github.com/superradcompany/microsandbox/sdk/go"
@@ -25,7 +27,18 @@ import (
 // microVM, exports its filesystem and loads that as a local image. This machine
 // has public network access and holds no secrets.
 func (p *Provider) BuildImage(ctx context.Context, dir config.Dir, out io.Writer) error {
-	sb, err := m.CreateSandbox(ctx, "mf-build",
+	// Two builds would share one machine name, and the second would remove the
+	// first one's machine halfway through.
+	lock, err := os.OpenFile(dir.Path("logs", "build.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return errors.New("an image build is already running")
+	}
+	// The name must not start with "mf-": a starting runner removes those.
+	sb, err := m.CreateSandbox(ctx, "factory-build",
 		m.WithImage(image.Base),
 		m.WithCPUs(4), m.WithMemory(4096), m.WithOCIUpperSize(16*1024),
 		m.WithNetwork(m.NetworkPolicy.FromProfiles(m.NetworkProfilePublic)),
