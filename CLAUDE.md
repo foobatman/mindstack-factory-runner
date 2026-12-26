@@ -164,10 +164,10 @@ unit tests use that, and integration tests use whichever folder holds the image.
 - Keep microsandbox types inside `internal/sandbox/msb`.
 - New exported names get a doc comment. Comments say why, not what.
 - A new isolation property gets a check in `internal/isolation`.
-- Pinned versions: microsandbox in `go.mod` and `msb.Version`; Claude Code,
-  Playwright and the Ubuntu digest in `internal/image/image.go`; Node in
-  `provision.sh`. After changing one, rebuild the image and run
-  `make integration`.
+- Pinned versions: microsandbox in `go.mod` and `msb.Version`, with its hashes in
+  `internal/sandbox/msb/runtime.go`; Claude Code, Playwright and the Ubuntu digest
+  in `internal/image/image.go`; Node and its hashes in `provision.sh`. After
+  changing one, rebuild the image and run `make integration`.
 - Work on a branch. Update `docs/` in the same change as the behaviour.
 
 ## 7. When something fails

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -31,7 +32,11 @@ func Setup(ctx context.Context, dir config.Dir) (*Provider, error) {
 	if err := os.Setenv("MSB_HOME", dir.Path("vms")); err != nil {
 		return nil, err
 	}
-	if _, err := m.EnsureRuntime(ctx, m.RuntimeConfig{}, m.InstallOptions{}); err != nil {
+	opts, err := runtimeOptions(runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := m.EnsureRuntime(ctx, m.RuntimeConfig{}, opts); err != nil {
 		return nil, fmt.Errorf("install microsandbox runtime: %w", err)
 	}
 	return &Provider{}, nil
@@ -203,16 +208,46 @@ func write(w io.Writer, b []byte) {
 	}
 }
 
-// ReadFile copies one guest file, refusing anything larger than max.
+// readWait is how long copying one guest file may take. It leaves most of the
+// minute that a finished task has for copying its conversation and stopping.
+const readWait = 20 * time.Second
+
+// ReadFile copies one guest file, refusing anything larger than max. The size
+// the guest reports proves nothing: a file can grow, and some report none. So
+// the limit also holds while reading. Some files never end, hence readWait.
 func (v *vm) ReadFile(ctx context.Context, path string, max int64) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, readWait)
+	defer cancel()
 	st, err := v.sb.FS().Stat(ctx, path)
 	if err != nil {
 		return nil, err
 	}
-	if int64(st.Size) > max {
-		return nil, fmt.Errorf("%s is larger than %d bytes", path, max)
+	if st.Kind != m.FsEntryKindFile {
+		return nil, fmt.Errorf("%s is not an ordinary file", path)
 	}
-	return v.sb.FS().Read(ctx, path)
+	tooLarge := fmt.Errorf("%s is larger than %d bytes", path, max)
+	if st.Size > max {
+		return nil, tooLarge
+	}
+	r, err := v.sb.FS().ReadStream(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	var b []byte
+	for {
+		chunk, err := r.Recv(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if chunk == nil {
+			return b, nil
+		}
+		if int64(len(b)+len(chunk)) > max {
+			return nil, tooLarge
+		}
+		b = append(b, chunk...)
+	}
 }
 
 // WriteFile writes a guest file as root.

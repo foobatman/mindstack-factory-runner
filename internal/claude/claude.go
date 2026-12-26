@@ -32,15 +32,27 @@ const (
 // Claude Code reads project settings from the folder it starts in, and a hook
 // there could replace the owner's answer. So that folder belongs to root, and
 // Claude writes only in the repository folder inside it.
+//
+// The volume holds whatever the last run left, and this runs as root. So every
+// folder given to Claude sits in one that belongs to root, where Claude cannot
+// swap it for a link to files that are not its own. A volume from an earlier
+// release may already hold such links, so they are removed, outermost folder
+// first: once a folder belongs to root, nothing in it can be swapped again.
 const PrepareScript = `set -eu
-mkdir -p ` + RepoDir + ` /task/db ` + ProjectsDir + `
-rm -rf ` + WorkDir + `/.claude
-chown root:root /task ` + WorkDir + `
-chmod 755 /task ` + WorkDir + `
+unlink_planted() { for p; do if [ -L "$p" ]; then rm -f "$p"; fi; done; }
+chown root:root /task
+chmod 755 /task
+unlink_planted ` + WorkDir + ` /task/db /task/claude
+mkdir -p ` + WorkDir + ` /task/db /task/claude
+chown root:root ` + WorkDir + ` /task/claude
+chmod 755 ` + WorkDir + ` /task/claude
+unlink_planted ` + RepoDir + ` ` + ProjectsDir + `
+mkdir -p ` + RepoDir + ` ` + ProjectsDir + `
+rm -rf /task/.claude ` + WorkDir + `/.claude
 rm -rf /run/factory
 mkdir -p ` + ConfigDir + ` ` + AnswerDir + `
 ln -s ` + ProjectsDir + ` ` + ConfigDir + `/projects
-chown factory:factory ` + RepoDir + ` /task/db /task/claude ` + ProjectsDir + ` ` + ConfigDir + `
+chown -h factory:factory ` + RepoDir + ` /task/db ` + ProjectsDir + ` ` + ConfigDir + `
 chmod 755 /run/factory ` + AnswerDir + `
 `
 
