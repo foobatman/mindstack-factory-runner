@@ -35,17 +35,20 @@ const (
 //
 // The volume holds whatever the last run left, and this runs as root. So every
 // folder given to Claude sits in one that belongs to root, where Claude cannot
-// swap it for a link to files that are not its own. A link left in a volume from
-// an earlier release, which allowed that, is removed.
+// swap it for a link to files that are not its own. A volume from an earlier
+// release may already hold such links, so they are removed, outermost folder
+// first: once a folder belongs to root, nothing in it can be swapped again.
 const PrepareScript = `set -eu
-mkdir -p /task/claude
-chown root:root /task /task/claude
-chmod 755 /task /task/claude
-if [ -L ` + ProjectsDir + ` ]; then rm -f ` + ProjectsDir + `; fi
-mkdir -p ` + RepoDir + ` /task/db ` + ProjectsDir + `
-rm -rf ` + WorkDir + `/.claude
-chown root:root ` + WorkDir + `
-chmod 755 ` + WorkDir + `
+unlink_planted() { for p; do if [ -L "$p" ]; then rm -f "$p"; fi; done; }
+chown root:root /task
+chmod 755 /task
+unlink_planted ` + WorkDir + ` /task/db /task/claude
+mkdir -p ` + WorkDir + ` /task/db /task/claude
+chown root:root ` + WorkDir + ` /task/claude
+chmod 755 ` + WorkDir + ` /task/claude
+unlink_planted ` + RepoDir + ` ` + ProjectsDir + `
+mkdir -p ` + RepoDir + ` ` + ProjectsDir + `
+rm -rf /task/.claude ` + WorkDir + `/.claude
 rm -rf /run/factory
 mkdir -p ` + ConfigDir + ` ` + AnswerDir + `
 ln -s ` + ProjectsDir + ` ` + ConfigDir + `/projects
