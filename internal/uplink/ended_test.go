@@ -275,3 +275,84 @@ func TestIdentityIsRemovedAlthoughNothingCanBeRecorded(t *testing.T) {
 		t.Errorf("not logged: %s", out)
 	}
 }
+
+// readOnlyConfig takes away the right to write to the config folder.
+func readOnlyConfig(t *testing.T, dir config.Dir) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root can write anywhere")
+	}
+	if err := os.Chmod(dir.Path("config"), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir.Path("config"), 0o700) })
+}
+
+func TestStatusWithAReadOnlyConfigFolder(t *testing.T) {
+	for code, want := range map[protocol.ErrorCode]string{
+		protocol.CodeRevoked:         "disconnected this Mac",
+		protocol.CodeDuplicateRunner: DuplicateProblem,
+	} {
+		t.Run(string(code), func(t *testing.T) {
+			s, dir, _ := enrolled(t)
+			told := &alerts{}
+			o := quick(dir, &tasks{}, &logs{})
+			o.Alert = told.add
+			linked(t, o)
+			eventually(t, "connected", func() bool { return readStatus(dir).Connected })
+			readOnlyConfig(t, dir)
+			eventually(t, "the trouble is shown", func() bool { return strings.Contains(described(t, dir, true, time.Now()), "permission denied") })
+			s.answer(func(w http.ResponseWriter, _ string, _ []byte) bool { refuse(w, code); return true })
+			eventually(t, "the owner is told", func() bool { return told.String() != "" })
+			if got := described(t, dir, true, time.Now()); !strings.Contains(got, want) || strings.Contains(got, "connected (") {
+				t.Errorf("%q", got)
+			}
+		})
+	}
+}
+
+// Once the identity is gone nothing tries again, so the log must not say so.
+func TestLeftoverFilesAfterARevocation(t *testing.T) {
+	s, dir, _ := enrolled(t)
+	told, out := &alerts{}, &logs{}
+	o := quick(dir, &tasks{}, out)
+	o.Alert = told.add
+	linked(t, o)
+	eventually(t, "connected", func() bool { return readStatus(dir).Connected })
+	s.mu.Lock() // no call is answered meanwhile
+	s.revoked = true
+	eventually(t, "the state cannot be deleted", func() bool {
+		os.Remove(statePath(dir))
+		return os.MkdirAll(statePath(dir)+"/x", 0o700) == nil
+	})
+	s.mu.Unlock()
+	eventually(t, "the owner is told", func() bool { return told.String() != "" })
+	if id, err := Load(dir); id != nil || err != nil {
+		t.Fatalf("still enrolled: %v %v", id, err)
+	}
+	if key, _ := dir.Secret(keyName); key != "" {
+		t.Error("the device key is left although it could be deleted")
+	}
+	if got := out.String(); strings.Contains(got, "keeps trying") || !strings.Contains(got, "delete them by hand") || !strings.Contains(got, statePath(dir)) {
+		t.Errorf("logged %s", got)
+	}
+}
+
+func TestEnrollingIsNoticedSoon(t *testing.T) {
+	s, dir, url := enrolled(t)
+	if err := Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	o := quick(dir, &tasks{}, &logs{})
+	o.poll = 300 * time.Millisecond
+	linked(t, o)
+	time.Sleep(50 * time.Millisecond) // it has looked once
+	if _, err := Enroll(context.Background(), dir, url, "good-code", "test"); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	eventually(t, "it connects", func() bool { return len(s.synced()) > 0 })
+	if took := time.Since(start); took > 4*o.poll {
+		t.Errorf("after %s", took)
+	}
+}

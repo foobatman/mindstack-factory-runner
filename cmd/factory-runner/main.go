@@ -304,7 +304,11 @@ func listTasks(dir config.Dir, out io.Writer) error {
 	for _, e := range entries {
 		if id, ok := strings.CutSuffix(e.Name(), ".json"); ok {
 			if t, err := loadTask(dir, id); err == nil {
-				fmt.Fprintln(out, taskLine(t))
+				line := taskLine(t)
+				if t.State == runner.Waiting {
+					line += "Claude needs an answer: run factory runner task answer " + t.ID
+				}
+				fmt.Fprintln(out, line)
 			}
 		}
 	}
@@ -314,7 +318,10 @@ func listTasks(dir config.Dir, out io.Writer) error {
 // taskLine is one row of the task list. The note can carry text from the
 // guest, so it must not drive the terminal or look like more rows.
 func taskLine(t runner.Task) string {
-	note := strings.NewReplacer("\n", " ", "\t", " ").Replace(plain(t.Note))
+	note := ""
+	if t.State == runner.Failed { // it stays in the record when the task goes on
+		note = strings.NewReplacer("\n", " ", "\t", " ").Replace(plain(t.Note))
+	}
 	return fmt.Sprintf("%s  %-8s %s  %s", t.ID, t.State, t.Repo, note)
 }
 

@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
 	"slices"
 	"time"
 
@@ -124,6 +125,12 @@ func Run(ctx context.Context, o Options) {
 	instance := hex.EncodeToString(b)
 	superseded, copied, revoked := "", "", "" // the runner ids this was found of
 	for ctx.Err() == nil {
+		seen := identityTime(o.Dir) // before it is read, so no change is missed
+		rest := func() {
+			for i := 0; i < 10 && ctx.Err() == nil && identityTime(o.Dir).Equal(seen); i++ {
+				sleep(ctx, o.poll)
+			}
+		}
 		id, err := Load(o.Dir)
 		if err != nil {
 			o.Log.Warn("reading the control plane settings", "error", err)
@@ -138,7 +145,7 @@ func Run(ctx context.Context, o Options) {
 			o.Tasks.StopOthers(current, "this Mac is no longer enrolled with the control plane that sent it")
 		}
 		if id == nil {
-			sleep(ctx, 10*o.poll)
+			rest()
 			continue
 		}
 		if id.Copied() {
@@ -147,11 +154,11 @@ func Run(ctx context.Context, o Options) {
 				o.Log.Error(CopiedProblem)
 			}
 			o.Tasks.StopRemote(id.RunnerID, "the runner's folder was copied from another Mac")
-			sleep(ctx, 10*o.poll)
+			rest()
 			continue
 		}
 		if superseded == id.RunnerID {
-			sleep(ctx, 10*o.poll)
+			rest()
 			continue
 		}
 		if revoked == id.RunnerID {
@@ -159,14 +166,14 @@ func Run(ctx context.Context, o Options) {
 			if o.forget(o.Dir) == nil {
 				o.Log.Info("removed the control plane settings")
 			}
-			sleep(ctx, 10*o.poll)
+			rest()
 			continue
 		}
 		l, err := newLink(o, id, instance)
 		if err != nil {
 			o.Log.Warn("control plane settings", "error", err)
 			newRecorder(o, id.RunnerID).trouble(troubleLocal, "", err.Error())
-			sleep(ctx, 10*o.poll)
+			rest()
 			continue
 		}
 		o.Log.Info("connecting to the control plane", "url", id.URL, "runner", id.RunnerID)
@@ -177,6 +184,16 @@ func Run(ctx context.Context, o Options) {
 			revoked = id.RunnerID
 		}
 	}
+}
+
+// identityTime is when this Mac was enrolled last, or zero if it is not enrolled.
+// It is cheap enough to ask for at every poll.
+func identityTime(dir config.Dir) time.Time {
+	st, err := os.Stat(identityPath(dir))
+	if err != nil {
+		return time.Time{}
+	}
+	return st.ModTime()
 }
 
 func sleep(ctx context.Context, d time.Duration) {
@@ -268,11 +285,12 @@ func (l *link) run(ctx context.Context) error {
 		case ctx.Err() != nil, errors.Is(err, errOutdated):
 		case errors.Is(err, errDuplicate):
 			l.Log.Error(DuplicateProblem)
-			l.Tasks.StopRemote(l.id.RunnerID, "another runner took over this Mac's connection")
+			l.Tasks.StopRemote(l.id.RunnerID, "another runner took over the Mac's connection")
 			if l.current() {
 				l.state.Duplicate = true
 				if err := l.save(); err != nil {
 					l.Log.Error("saving the control plane state", "error", err)
+					l.record.trouble(troubleDuplicate, "", "")
 				}
 				l.alert(AlertDuplicate)
 			}
@@ -296,6 +314,10 @@ func (l *link) run(ctx context.Context) error {
 				}
 			}
 			err := l.forget(l.Dir)
+			if id, unread := Load(l.Dir); err != nil && id == nil && unread == nil {
+				l.Log.Warn("disconnected, but some old control plane files are left: delete them by hand", "error", err)
+				err = nil
+			}
 			if err != nil {
 				l.Log.Error("removing the control plane settings; the runner keeps trying", "error", err)
 				err = errRevoked

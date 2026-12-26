@@ -107,19 +107,26 @@ func Remove(dir config.Dir) error {
 	return remove(statusPath(dir), unenrollingPath(dir))
 }
 
-// forget ends the enrollment but keeps what "status" says about it.
+// forget ends the enrollment but keeps what "status" says about it. The other
+// files are of no use without the identity, but the identity is of no use without
+// them either, so they stay if it does.
 func forget(dir config.Dir) error {
-	return remove(identityPath(dir), statePath(dir), dir.Path("secrets", keyName))
+	if err := remove(identityPath(dir)); err != nil {
+		return err
+	}
+	return remove(statePath(dir), dir.Path("secrets", keyName))
 }
 
-// remove deletes files that may be missing.
+// remove deletes files that may be missing. One that cannot be deleted does not
+// keep the others.
 func remove(paths ...string) error {
+	var errs []error
 	for _, p := range paths {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // unenrollNote says that the owner is disconnecting this Mac. A running runner

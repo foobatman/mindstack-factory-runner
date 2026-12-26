@@ -122,7 +122,9 @@ with `factory runner task start` stay on your Mac.
   has to revoke the runner ID it prints.
 - **Is it connected?** `factory runner status` says so, with the time of the last
   contact. Otherwise it says since when the control plane cannot be reached or
-  refuses this Mac, why, and what to do.
+  refuses this Mac, why, and what to do. For up to 30 seconds after the Mac slept
+  or its clock was changed it cannot tell, and says so. A runner that is running
+  when you enroll connects by itself within a few seconds.
 - **Losing the connection.** After about 90 seconds without contact, tasks from
   the control plane pause; they go on when it is back. Your own tasks are not
   affected.
@@ -140,7 +142,7 @@ with `factory runner task start` stay on your Mac.
   Time). New work stops when it is about 3 minutes off in either direction, because
   commands then look out of date. At 5 minutes the control plane refuses every
   request, so all its work stops. `factory runner status` shows a difference of 30
-  seconds or more.
+  seconds or more, from 2 minutes on to the nearest minute.
 
 ## What the microVM can reach
 

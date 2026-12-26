@@ -159,3 +159,32 @@ func TestCommandsThatLookExpiredBlameTheClock(t *testing.T) {
 			strings.Contains(got, "new work has stopped because of the clock") && !strings.Contains(got, "5 minutes")
 	})
 }
+
+// No number may contradict the limit named beside it.
+func TestClockDifferenceInWords(t *testing.T) {
+	for seconds, want := range map[int]string{
+		45: "45 seconds", 119: "119 seconds", 120: "2 minutes", 149: "2 minutes",
+		150: "almost 3 minutes", 179: "almost 3 minutes", 180: "3 minutes", 200: "3 minutes", 215: "4 minutes", 269: "4 minutes",
+		270: "almost 5 minutes", 299: "almost 5 minutes", 300: "5 minutes", 301: "more than 5 minutes", 329: "more than 5 minutes",
+		331: "6 minutes", 359: "6 minutes", 3 * 3600: "3 hours", 3*3600 - 60: "3 hours", 3 * 86400: "3 days",
+	} {
+		for ahead, side := range map[int]string{seconds: "ahead of", -seconds: "behind"} {
+			if got := (&Clock{Ahead: ahead}).problem(); got != "this Mac's clock is "+want+" "+side+" the control plane" {
+				t.Errorf("%d: %q", ahead, got)
+			}
+		}
+	}
+	for ahead, want := range map[int]string{
+		-359: "clock is 6 minutes behind the control plane, and at most 5 minutes are allowed",
+		-300: "clock is wrong by more than 5 minutes; ", // measured in whole seconds
+		-310: "clock is more than 5 minutes behind the control plane, and at most 5 minutes are allowed",
+		40:   "clock is wrong by more than 5 minutes; ", // measured before the clock was changed
+	} {
+		if got := clockRefusal(&Clock{Ahead: ahead}); !strings.Contains(got, want) {
+			t.Errorf("refused at %d: %q", ahead, got)
+		}
+	}
+	if got := clockWarning(&Clock{Ahead: 301}); strings.Contains(got, "stops at 5 minutes") || !strings.Contains(got, "about to stop") {
+		t.Errorf("accepted at the limit: %q", got)
+	}
+}

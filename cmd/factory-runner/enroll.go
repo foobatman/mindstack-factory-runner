@@ -102,7 +102,9 @@ Mac's Claude sign-in and GitHub token. It receives progress, questions and resul
 		fmt.Fprintf(c.out, "This Mac replaces %s, which is disconnected.\n", plain(e.Replaced))
 	}
 	fmt.Fprintln(c.out, "Control key fingerprint:", protocol.Fingerprint(e.ControlKey))
-	if !runnerRunning(dir) {
+	if runnerRunning(dir) {
+		fmt.Fprintln(c.out, "The runner is running and connects by itself within a few seconds. Check with: factory runner status")
+	} else {
 		fmt.Fprintln(c.out, "Start the runner with: factory runner start")
 	}
 	return nil

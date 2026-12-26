@@ -88,7 +88,7 @@ func (m *Manager) pauseLocked() {
 		r.paused = true
 		r.interrupt()
 		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning,
-			Text: "paused: this Mac has lost touch with the control plane. It goes on when they are connected again"})
+			Text: "paused: the Mac lost touch with the control plane. The task goes on once they are connected again"})
 		m.saveLocked(t)
 	}
 }

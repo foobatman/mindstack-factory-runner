@@ -69,7 +69,7 @@ decoded strictly, everything else leniently.
 - **Enrollments.** A task remembers the runner ID of the enrollment that sent
   it. Only that enrollment's control plane hears about it or can act on it.
 - **Status file.** `factory runner status` is another process, so the link keeps
-  `config/control-plane-status.json` for it: the last accepted call, the current
+  `logs/control-plane-status.json` for it: the last accepted call, the current
   trouble and its start, and the clock difference. It is written when one of these
   changes in a way people would notice, and otherwise at most every 30 seconds.
   Nothing is decided by it, and a missing or damaged one is ignored. A starting
@@ -77,7 +77,14 @@ decoded strictly, everything else leniently.
   sync that succeeded and a contact in the last 90 seconds. The runner's own kinds
   of trouble are kept apart from the control plane's error codes, so no code can
   pass for one. If an older runner is up and there is no file, `status` says that
-  the state is not known.
+  the state is not known. It is in `logs/` so that it still works if `config/`
+  cannot be written to. If the last contact is old but no trouble was recorded, the
+  clock went forward (set, or the Mac slept) or the runner is stuck: `status` cannot
+  tell which, so it says that and when to look again.
+- **Noticing an enrollment.** A runner without a connection looks every 2 seconds
+  whether the identity file has changed, and reads it only then or every 20 seconds.
+- **Texts that travel.** Refusals and events are read at the control plane as well
+  as here, so they say "the Mac", never "this Mac" or "you".
 - **Clock.** The runner compares the time it receives a reply, refusals included,
   with the reply's `Date` header. The round trip is not halved out: a held call is
   answered long after it was sent, and `Date` is the time of the answer. A call
@@ -100,7 +107,9 @@ decoded strictly, everything else leniently.
   The status file is written before the identity is removed. If that fails, it is
   logged and tried 4 times, a second apart, and then the identity is removed all
   the same. If the identity cannot be removed, the runner does not connect with it
-  again; it alerts once and tries to remove it every 20 seconds.
+  again; it alerts once and tries to remove it every 20 seconds. The identity goes
+  first: if only the other files cannot be deleted, the log names them and nothing
+  tries again, because they are of no use without it.
 
 The control plane gets the text in events: Claude's progress lines, questions
 and results. Conversations and traces stay on the Mac.

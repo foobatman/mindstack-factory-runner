@@ -120,7 +120,7 @@ var commands = []command{
 		})},
 	{name: "task stop", args: "<id>", takes: 1, about: "Stops a task.",
 		options: plainly(sends(func(args []string) *protocol.Command {
-			return &protocol.Command{Type: protocol.Stop, TaskID: args[0], Reason: "stopped by you"}
+			return &protocol.Command{Type: protocol.Stop, TaskID: args[0], Reason: "stopped on the Mac"}
 		}))},
 	{name: "task list", about: "Lists the tasks on this Mac.",
 		options: plainly(func(_ context.Context, dir config.Dir, _ []string, c console) error { return listTasks(dir, c.out) })},

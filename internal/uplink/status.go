@@ -76,6 +76,7 @@ const (
 	troubleRefused     troubleKind = "refused"     // Code says why
 	troubleLocal       troubleKind = "local"       // on this Mac, such as a full disk
 	troubleNotCurrent  troubleKind = "not_current" // a command that looks expired, or valid too long
+	troubleDuplicate   troubleKind = "duplicate"   // another runner took over, and state could not be saved
 )
 
 const (
@@ -101,7 +102,9 @@ const (
 	clockSlack = 5 * time.Second
 )
 
-func statusPath(dir config.Dir) string { return dir.Path("config", "control-plane-status.json") }
+// statusPath is beside the log rather than the settings, so that a disconnection
+// can still be told if the settings folder cannot be written to.
+func statusPath(dir config.Dir) string { return dir.Path("logs", "control-plane-status.json") }
 
 // readStatus returns nothing if the file is missing or damaged.
 func readStatus(dir config.Dir) Status {
@@ -196,13 +199,31 @@ func (r *recorder) measured(c *Clock) {
 	r.updateLocked(changed, func(s *Status) { s.Clock = c })
 }
 
-// problem says how far the clock is off.
+// problem says how far the clock is off, rounded to the nearest minute from 2
+// minutes on. The limits are named beside it, so a difference that rounds to one
+// of them is said to be under or over it.
 func (c *Clock) problem() string {
-	d, side := time.Duration(c.Ahead)*time.Second, "ahead of"
-	if d < 0 {
-		d, side = -d, "behind"
+	side := "ahead of"
+	if c.Ahead < 0 {
+		side = "behind"
 	}
-	return fmt.Sprintf("this Mac's clock is %s %s the control plane", span(d), side)
+	d, unit := c.off(), time.Second
+	switch {
+	case d >= 48*time.Hour:
+		unit = 24 * time.Hour
+	case d >= 2*time.Hour:
+		unit = time.Hour
+	case d >= 2*time.Minute:
+		unit = time.Minute
+	}
+	near, about := d.Round(unit), ""
+	switch {
+	case d < near && (near == newWorkStops || near == protocol.MaxClockSkew):
+		about = "almost "
+	case d > near && near == protocol.MaxClockSkew:
+		about = "more than "
+	}
+	return fmt.Sprintf("this Mac's clock is %s%s %s the control plane", about, span(near), side)
 }
 
 const setClock = "set the clock automatically in System Settings > General > Date & Time"
@@ -220,7 +241,10 @@ const newWorkStopped = "new work has stopped because of the clock"
 // clockWarning is for a clock that is off while requests are still accepted.
 func clockWarning(c *Clock) string {
 	effect := fmt.Sprintf("new work stops at about %s, and all work at %s", span(newWorkStops), span(protocol.MaxClockSkew))
-	if c.off() >= newWorkStops {
+	switch {
+	case c.off() >= protocol.MaxClockSkew: // still accepted, by a second or so
+		effect = newWorkStopped + ", and all work is about to stop"
+	case c.off() >= newWorkStops:
 		effect = fmt.Sprintf("%s, and all work stops at %s", newWorkStopped, span(protocol.MaxClockSkew))
 	}
 	return fmt.Sprintf("%s; %s; %s", c.problem(), effect, setClock)
@@ -236,8 +260,11 @@ func notCurrentBecause(c *Clock) string {
 
 // clockRefusal explains a request refused for the clock. c may be nil.
 func clockRefusal(c *Clock) string {
-	if c.off() < clockShown {
+	if c == nil {
 		return "this Mac's clock is wrong; " + setClock
+	}
+	if c.off() <= protocol.MaxClockSkew { // measured before the clock was changed, or only to the second
+		return fmt.Sprintf("this Mac's clock is wrong by more than %s; %s", span(protocol.MaxClockSkew), setClock)
 	}
 	return fmt.Sprintf("%s, and at most %s are allowed; %s", c.problem(), span(protocol.MaxClockSkew), setClock)
 }
@@ -339,7 +366,8 @@ func Describe(dir config.Dir, id *Identity, running, outdated bool, now time.Tim
 		s = Status{}
 	}
 	if s.Disconnected != nil {
-		return []string{disconnectedLine(s) + ". Its old settings are not removed yet: if that lasts, look in factory runner logs"}
+		return []string{fmt.Sprintf("%s. Its old settings are still there and must go before you enroll: if this message stays, "+
+			"make sure that you can write to %s, then run factory runner unenroll", disconnectedLine(s), dir.Path("config"))}
 	}
 	if running && outdated && s.RunnerID == "" { // it may be from before there was a status file
 		return []string{"not known: restart the runner"}
@@ -357,6 +385,7 @@ func Describe(dir config.Dir, id *Identity, running, outdated bool, now time.Tim
 	if clock != nil && (now.Sub(clock.At) > freshFor || clock.At.Sub(now) > clockSlack) {
 		clock = nil
 	}
+	const soon = "This can take up to 30 seconds"
 	const pauses = "Its tasks pause after 90 seconds without contact and go on when it is back"
 	notCurrent := s.Trouble != nil && s.Trouble.Kind == troubleNotCurrent
 	switch {
@@ -366,9 +395,12 @@ func Describe(dir config.Dir, id *Identity, running, outdated bool, now time.Tim
 		text, since := oneLine(s.Trouble.Text, 200), clockTime(s.Trouble.Since, now)
 		switch s.Trouble.Kind {
 		case troubleUnreachable:
-			return []string{fmt.Sprintf("cannot reach it since %s: %s (%s). %s", since, text, last, pauses)}
+			return []string{fmt.Sprintf("cannot reach it since %s: %s (%s). %s. The runner keeps trying; if this lasts, "+
+				"check this Mac's network, or ask its operator whether it is running", since, text, last, pauses)}
 		case troubleLocal:
-			return []string{fmt.Sprintf("not working since %s, because of a problem on this Mac: %s", since, text)}
+			return []string{fmt.Sprintf("not working since %s, because of a problem on this Mac: %s. If this lasts, look in factory runner logs", since, text)}
+		case troubleDuplicate:
+			return []string{"not connected: " + DuplicateProblem}
 		}
 		tasks := pauses
 		switch protocol.ErrorCode(s.Trouble.Code) {
@@ -377,13 +409,17 @@ func Describe(dir config.Dir, id *Identity, running, outdated bool, now time.Tim
 		}
 		return []string{fmt.Sprintf("refused since %s: %s (%s). %s", since, refusedBecause(s.Trouble, clock), last, tasks)}
 	case s.LastContact.IsZero():
-		return []string{"connecting: no contact yet"}
+		return []string{"connecting: no contact yet. " + soon}
 	case future:
-		return []string{"connecting: " + last}
+		return []string{"connecting: " + last + ". " + soon}
 	case !s.Connected && !notCurrent:
-		return []string{"connecting (" + last + ")"}
+		return []string{"connecting (" + last + "). " + soon}
 	case age > freshFor:
-		return []string{"no contact for " + span(age) + "; the runner keeps trying. " + pauses}
+		// A call that gets no answer in time is recorded as trouble. Without any,
+		// either the clock went forward since, by itself or because the Mac slept,
+		// or the runner is stuck or cannot save. This cannot be told apart here.
+		return []string{fmt.Sprintf("no contact is recorded for %s by this Mac's clock. If its clock was just changed or it just slept, "+
+			"that means nothing: run factory runner status again in 30 seconds. If this lasts, look in factory runner logs", span(age))}
 	case notCurrent: // its calls are accepted, and the last one is recent
 		return []string{fmt.Sprintf("connected, but since %s its commands look out of date, so this Mac does not take them: %s",
 			clockTime(s.Trouble.Since, now), notCurrentBecause(clock))}

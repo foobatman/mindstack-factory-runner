@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -323,7 +324,7 @@ func TestEndOfInputSuggestsYes(t *testing.T) {
 func TestStatusAfterTheControlPlaneDisconnects(t *testing.T) {
 	dir, cp := freshMac(t)
 	record := map[string]any{"runner_id": "r1", "disconnected": map[string]any{"url": cp.url, "at": time.Now()}}
-	if err := config.WriteJSON(dir.Path("config", "control-plane-status.json"), record); err != nil {
+	if err := config.WriteJSON(dir.Path("logs", "control-plane-status.json"), record); err != nil {
 		t.Fatal(err)
 	}
 	line := func() string {
@@ -375,4 +376,67 @@ func TestStatusOfAnOutdatedRunner(t *testing.T) {
 		}
 		has(t, got, want)
 	}
+}
+
+func TestEnrollSaysWhatHappensNext(t *testing.T) {
+	for name, running := range map[string]bool{"stopped": false, "running": true} {
+		dir, cp := freshMac(t)
+		want, not := "Start the runner with: factory runner start", "within a few seconds"
+		if running {
+			l, err := lockRunner(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			want, not = "The runner is running and connects by itself within a few seconds. Check with: factory runner status", want
+		}
+		c, out := typing("")
+		if err := run(context.Background(), []string{"enroll", "-yes", "-url", cp.url, "CODE"}, c); err != nil {
+			t.Fatal(err)
+		}
+		if has(t, out.String(), want); strings.Contains(out.String(), not) {
+			t.Errorf("%s: %s", name, out)
+		}
+	}
+}
+
+func TestWaitingTaskSaysHowToAnswer(t *testing.T) {
+	dir, _ := freshMac(t)
+	saveTask(t, dir, runner.Task{ID: "t-asks", State: runner.Waiting, Repo: "o/r", Note: "an earlier failure"})
+	saveTask(t, dir, runner.Task{ID: "t-runs", State: runner.Running, Repo: "o/r"})
+	var out bytes.Buffer
+	if err := listTasks(dir, &out); err != nil {
+		t.Fatal(err)
+	}
+	has(t, out.String(), "t-asks  waiting  o/r  Claude needs an answer: run factory runner task answer t-asks\n")
+	if strings.Contains(out.String(), "answer t-runs") || strings.Count(out.String(), "\n") != 2 {
+		t.Errorf("%s", &out)
+	}
+}
+
+// The reason is also read at the control plane, by someone else.
+func TestStopReasonIsRightElsewhere(t *testing.T) {
+	dir, _ := freshMac(t)
+	done := make(chan error, 1)
+	c, _ := typing("")
+	go func() { done <- run(context.Background(), []string{"task", "stop", "t1"}, c) }()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		files, _ := filepath.Glob(dir.Path("spool", "*.cmd"))
+		if len(files) == 0 {
+			continue
+		}
+		var got protocol.Command
+		if err := config.ReadJSON(files[0], &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Reason != "stopped on the Mac" {
+			t.Errorf("%q", got.Reason)
+		}
+		config.WriteJSON(strings.TrimSuffix(files[0], ".cmd")+".reply", reply{})
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		return
+	}
+	t.Fatal("no command")
 }
