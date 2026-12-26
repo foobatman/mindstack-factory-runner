@@ -190,7 +190,7 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 	if turn.SessionID != "" {
 		t.SessionID = turn.SessionID
 	}
-	requeue := func() { t.Pending = append([]Input{in}, t.Pending...) }
+	requeue := func() { t.Pending = append([]Input{in.resume(turn)}, t.Pending...) }
 	if r.stopped {
 		return false
 	}
@@ -207,6 +207,12 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 		requeue()
 		m.queueLocked(t)
 		return false
+	}
+	// Left over from a runner that died. Nothing was run, so it is no attempt.
+	// The input is not an answer any more, so this happens once.
+	if errors.Is(err, errAnswerTaken) {
+		requeue()
+		return true
 	}
 	if turn.Denials > 0 {
 		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: fmt.Sprintf("%d actions were refused", turn.Denials)})
@@ -282,21 +288,25 @@ func (m *Manager) waitLocked(ctx context.Context, r *run, t *Task) bool {
 	return t.Question == nil && !r.stopped && ctx.Err() == nil
 }
 
+// errAnswerTaken means Claude had already taken the answer it was sent.
+var errAnswerTaken = errors.New("Claude has already taken this answer")
+
 // turn runs one claude -p process.
 func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in Input, token string, red *redact.Redactor) (*claude.Turn, error) {
 	turn := &claude.Turn{}
-	var stdin []byte
-	switch {
-	case in.QuestionID != "":
+	if in.QuestionID != "" {
 		b, err := json.Marshal(in.Answers)
 		if err != nil {
 			return turn, err
 		}
-		// Root-owned, so Claude cannot write its own answer. No prompt is
-		// sent: a resume with no prompt completes the paused tool call.
+		// Root-owned, so Claude cannot write its own answer.
 		if err := vm.WriteFile(ctx, path.Join(claude.AnswerDir, in.QuestionID+".json"), b); err != nil {
 			return turn, fmt.Errorf("write answer: %w", err)
 		}
+	}
+	var stdin []byte
+	switch {
+	case in.answer(): // a resume with no prompt completes the paused tool call
 	case t.SessionID == "":
 		stdin = []byte(claude.FirstPrompt(t.Repo, t.Branch, in.Text, in.Context))
 	default:
@@ -401,6 +411,10 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 	}
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		return turn, fmt.Errorf("run passed its %s limit", m.RunLength)
+	}
+	if in.answer() && claude.AnswerTaken(string(stderr)) {
+		turn.PastAnswer = true
+		return turn, errAnswerTaken
 	}
 	return turn, fmt.Errorf("claude ended without a result (exit %d, %v): %s", code, execErr, red.String(string(stderr)))
 }

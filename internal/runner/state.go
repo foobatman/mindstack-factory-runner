@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/foobatman/mindstack-factory-runner/internal/claude"
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
@@ -22,13 +23,31 @@ const (
 	Stopped State = "stopped"
 )
 
-// Input is something waiting to be given to Claude.
+// Input is something waiting to be given to Claude: a message, or an answer. An
+// answer with a text is one that Claude has taken already: see resume.
 type Input struct {
 	Text       string           `json:"text,omitempty"`
 	Context    []protocol.Quote `json:"context,omitempty"`
 	QuestionID string           `json:"question_id,omitempty"`
 	// Answers is what the answer file will hold: see claude.Answers.
 	Answers map[string]string `json:"answers,omitempty"`
+}
+
+// answer reports whether the input completes a paused question, and so must be
+// sent without a prompt.
+func (in Input) answer() bool { return in.QuestionID != "" && in.Text == "" }
+
+// resume is the input for running a turn again that was cut short.
+//
+// Claude Code takes an answer once. After that it refuses to resume without a
+// prompt, so it is asked to continue. Before that a prompt would drop the paused
+// question, so the answer is sent as it was. The answer file is written either
+// way, because a killed Claude Code may not have saved that it took the answer.
+func (in Input) resume(turn *claude.Turn) Input {
+	if in.answer() && turn.PastAnswer {
+		in.Text = claude.ContinuePrompt(in.Answers)
+	}
+	return in
 }
 
 // Question is an unanswered round.

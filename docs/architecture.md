@@ -96,7 +96,8 @@ One run, in `internal/runner/execute.go`:
 4. Copy the conversation out, then destroy the microVM.
 
 The input of a turn is saved with the task until the turn's result is recorded,
-so a runner that dies mid-turn runs it again.
+so a runner that dies mid-turn runs it again. An answer is the exception: see
+below.
 
 ## Questions
 
@@ -104,6 +105,20 @@ Claude calls `AskUserQuestion`. The hook in `guest.py` finds no answer and
 returns `defer`, so the process ends. The runner keeps the microVM for five
 minutes. When the answer comes, the runner writes it to a root-owned folder and
 resumes the session with no prompt; the same hook then returns the answer.
+
+Claude Code takes an answer once. When a turn that carries one is cut short (a
+pause, a shutdown, a failed attempt), what goes back in the queue depends on
+whether Claude had taken it (`Input.resume`):
+
+- **Not yet:** the answer again, with no prompt, because a prompt drops the
+  paused question.
+- **Taken** (a tool result or a reply was seen): a prompt to continue, because
+  Claude Code now refuses to resume without one. It repeats the answer, since an
+  interruption while the question tool runs is recorded as the user refusing it.
+  The answer file is written too, in case a killed Claude Code had not saved that
+  it took the answer.
+- **Unknown,** after the runner itself died: the answer. If Claude Code says that
+  no question is paused, the prompt to continue follows without using an attempt.
 
 The hook is installed with `--settings` (`turnSettings` in `claude.go`), not
 managed settings: Claude Code 2.1.358 does not let a managed hook approve

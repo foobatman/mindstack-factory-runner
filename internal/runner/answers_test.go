@@ -183,6 +183,7 @@ func loadV012(t *testing.T, f *fake, id, task string) *Manager {
 		t.Fatal(err)
 	}
 	appendLog(t, m, id, eventsV012)
+	f.deferred = true // the question was asked before
 	next, err := New(context.Background(), m.Options)
 	if err != nil {
 		t.Fatal(err)

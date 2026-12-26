@@ -97,3 +97,24 @@ func TestAnswers(t *testing.T) {
 		}
 	}
 }
+
+// The first sign that Claude has taken the owner's answer.
+func TestPastAnswer(t *testing.T) {
+	for in, want := range map[string]bool{
+		`{"type":"system","subtype":"init"}`: false,
+		`{"type":"attachment"}`:              false,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"The user answered","tool_use_id":"toolu_1"}]}}`: true,
+		`{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}`:                       false,
+		`{"type":"user","message":{"role":"user","content":"tool_result"}}`:                                                                  false,
+		`{"type":"assistant","message":{"model":"claude-x","content":[{"type":"text","text":"Done"}]}}`:                                      true,
+		// Claude Code's own words, such as "Not logged in".
+		`{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Not logged in"}]}}`: false,
+		`{"type":"result","subtype":"error_during_execution","is_error":true}`:                                      false,
+	} {
+		var turn Turn
+		turn.Parse([]byte(in))
+		if turn.PastAnswer != want {
+			t.Errorf("%s: %v, want %v", in, turn.PastAnswer, want)
+		}
+	}
+}

@@ -113,6 +113,21 @@ func Prompt(text string, context []protocol.Quote) string {
 	return b.String()
 }
 
+// ContinuePrompt resumes a turn that was cut short after Claude had taken the
+// owner's answer. It repeats the answer: if the interruption came while the
+// question tool was still running, Claude Code records that the user refused it.
+func ContinuePrompt(answers map[string]string) string {
+	j, _ := json.MarshalIndent(answers, "", " ")
+	return "You were interrupted. Continue where you left off. If your last question shows no answer, or says that " +
+		"I refused it, that is only because of the interruption. My answers, as JSON:\n" + string(j)
+}
+
+// AnswerTaken reports whether Claude Code refused to resume without a prompt
+// because no question is paused any more. The words are those of 2.1.358.
+func AnswerTaken(stderr string) bool {
+	return strings.Contains(stderr, "No deferred tool marker found")
+}
+
 // Outcome classifies how a turn ended.
 type Outcome string
 
@@ -136,6 +151,9 @@ type Turn struct {
 	CostUSD        float64 // total for the whole conversation
 	Denials        int
 	LimitReset     time.Time
+	// PastAnswer is set once Claude has done anything: a tool has returned, or
+	// it has replied. A turn that carries an answer has then used it up.
+	PastAnswer bool
 }
 
 // line is the part of a stream-json event the runner reads.
@@ -145,6 +163,7 @@ type line struct {
 	SessionID      string `json:"session_id"`
 	PermissionMode string `json:"permissionMode"`
 	Message        *struct {
+		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 	Result            string    `json:"result"`
@@ -191,7 +210,7 @@ func (t *Turn) Parse(raw []byte) (progress string) {
 		if l.Subtype == "init" {
 			t.PermissionMode = l.PermissionMode
 		}
-	case "assistant":
+	case "user", "assistant":
 		if l.Message == nil {
 			return ""
 		}
@@ -199,6 +218,14 @@ func (t *Turn) Parse(raw []byte) (progress string) {
 		if json.Unmarshal(l.Message.Content, &blocks) != nil {
 			return ""
 		}
+		if l.Type == "user" { // Claude Code sends tool results as the user
+			for _, b := range blocks {
+				t.PastAnswer = t.PastAnswer || b.Type == "tool_result"
+			}
+			return ""
+		}
+		// "<synthetic>" marks Claude Code's own words, such as a sign-in error.
+		t.PastAnswer = t.PastAnswer || l.Message.Model != "<synthetic>"
 		var parts []string
 		for _, b := range blocks {
 			switch b.Type {
