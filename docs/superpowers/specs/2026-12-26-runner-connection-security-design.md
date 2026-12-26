@@ -1,6 +1,6 @@
 # Closing gaps in how runners connect
 
-Status: proposed, not approved, nothing built. Reviewed a second time on 26
+Status: proposed, not approved. Only the DNS fix (3a) is built. Reviewed a second time on 26
 December 2026 against the code of runner PR 8 and control plane PR 1
 (`claude/project-thread-2ty78r`), which added part 3 and changed parts 1 and 2.
 Parts 1 and 2 wait for those pull requests to merge, because they change the same
@@ -120,11 +120,11 @@ Automatic hand-over to a new key is not built.
 
 The microVM boundary and the site list held up in the review. These did not. "Seen"
 means it was reproduced; "read" means it follows from the code and has not been
-run, because this review had no machine that can boot a microVM.
+run in a microVM. 3a was then tested in one, in CI.
 
 | # | Gap | How sure | Fix |
 | --- | --- | --- | --- |
-| a | **DNS is a way out.** The network allows DNS lookups of any name, so a task can send data to anyone as `<data>.attacker.example`, past the site list | Read, in the network code of microsandbox 0.8.7 | Drop `AllowDNS()`: a site's own rule already allows looking up its name. New isolation check: an unlisted name does not resolve |
+| a | **DNS is a way out.** The network allows DNS lookups of any name, so a task can send data to anyone as `<data>.attacker.example`, past the site list | Seen, in a microVM: `example.com` resolved | Built first, with the owner's go-ahead. Drop `AllowDNS()`: a site's own rule already allows looking up its name. New isolation check: an unlisted name does not resolve |
 | b | **A task can take over its own next run.** `PrepareScript` runs as root and changes the owner of `/task/claude/projects`, which Claude can replace with a link to `/opt/factory` or `/etc`. It could then forge the owner's answers | Seen, for the two commands involved; not in a microVM | Make `/task/claude` root's, refuse links there, `chown -h`. New case in `TestProtectedFiles` |
 | c | **The Mac can be made to run out of memory.** The conversation file's size is checked and then it is read without a limit; a link to `/dev/zero` has size 0 | Read | Read at most the limit, and only a regular file |
 | d | **Progress events have no limit.** 5,000 lines gave 5,003 events and 35 MB, on the Mac's disk and then in the control plane's database | Seen, with the fake provider | At most 2,000 progress events a turn, then one warning; results and questions always pass. The control plane has its own limit for each task |

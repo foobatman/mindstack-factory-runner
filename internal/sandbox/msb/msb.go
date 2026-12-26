@@ -45,12 +45,13 @@ const shutdownWait = 30 * time.Second
 var githubHosts = []string{"github.com", "api.github.com", "codeload.github.com"}
 
 // network translates the allowlist. Everything else is denied in both
-// directions, including the Mac, private networks and metadata addresses.
+// directions, including the Mac, private networks and metadata addresses. A
+// site's own rule also lets its name be looked up; there is no rule for DNS in
+// general, because a lookup of any name could carry data to that name's owner.
 func network(n sandbox.Network) *m.NetworkConfig {
 	c := &m.NetworkConfig{
 		DefaultEgress:  m.PolicyActionDeny,
 		DefaultIngress: m.PolicyActionDeny,
-		Rules:          []m.PolicyRule{m.Rule.AllowDNS()},
 		TLS:            &m.TLSConfig{Bypass: n.Bypass()},
 		// Strict mode refuses named sites it cannot inspect, which would
 		// force the filter to read Anthropic traffic. factory runner verify checks
