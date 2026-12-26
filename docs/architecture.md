@@ -20,8 +20,19 @@ The runner opens no port. Commands arrive as JSON files in
 `factory runner enroll` makes a device key and exchanges a one-time code for a
 runner ID and the key that signs commands. The code and all later traffic need
 https, except to a control plane on the same Mac. `internal/uplink` then does
-the rest; every request is signed with the device key (`protocol.SignRequest`).
+the rest. Every request is signed with the device key (`protocol.SignRequest`),
+enrolling too, with an empty runner ID. Request and command signatures each start
+from a label of their own, so neither can pass for the other.
 
+The messages, limits and codes are in `protocol/`, which both sides import:
+`api.go` for the calls, `errors.go` for the reasons a request (`Error`) or a
+command (`Ack`) is refused. Code decides; text is only for people. Commands are
+decoded strictly, everything else leniently.
+
+- **Enrolling again after a lost reply.** The key, the address and a hash of the
+  code are saved as `secrets/pending-enrollment` before the call. The same code
+  and address use the same key, and the control plane then gives the same answer.
+  A refused code, or another code or address, discards that key.
 - **Sync.** A held call reports free slots and the tasks the runner holds, which
   renews their leases. It returns signed commands. The runner checks signature,
   runner ID, expiry and sequence number (`protocol.Verifier`), applies them,
@@ -32,6 +43,22 @@ the rest; every request is signed with the device key (`protocol.SignRequest`).
   valid for too long (`protocol.ErrNotCurrent`), is not acknowledged: late
   delivery and a wrong clock cause that. The rest of its batch is left too, so
   nothing overtakes it, and the runner warns and backs off before asking again.
+- **Lease.** The control plane's tasks may run until the lease (90 seconds unless
+  the control plane says otherwise) after the last completed sync was *sent*,
+  because the server counts from then. After that `Manager.Tick` interrupts their
+  turns; the input goes back to the queue without using an attempt, and none of
+  them starts before a sync succeeds. That holds after a restart too. Waiting
+  questions stay open and local tasks are not touched. The clock is Go's
+  monotonic one, which stands still while the Mac sleeps. The runner gives up a
+  held sync when its report changes, which does not renew the lease, so once a
+  third of the lease has gone by it lets one complete.
+- **One runner per enrollment.** Each runner process has a random `instance`. The
+  newest takes over; one that was superseded is refused with `duplicate_runner`,
+  stops its tasks, keeps the identity and stays quiet until it is restarted.
+- **Copied folders.** The identity holds a hash of the Mac's hardware ID. If it
+  does not match, the runner does not connect, and `unenroll` is local only, so
+  that it does not cut off the first Mac. An ID that cannot be read is not a
+  mismatch.
 - **Events.** A task's `events.jsonl` is its outbox. Events stay there until the
   control plane has saved them, so being offline or restarting loses none. A
   task counts as held until then. Event numbers are never reused, a line cut
@@ -42,7 +69,7 @@ the rest; every request is signed with the device key (`protocol.SignRequest`).
 - A command from the control plane cannot touch a task started on this Mac, and
   such tasks are never reported to it.
 - A revoked runner stops the control plane's tasks and forgets it. So does
-  `factory runner unenroll`: a running runner stops those tasks, and one that
+  `factory runner unenroll`, after asking the control plane to revoke it: a running runner stops those tasks, and one that
   was not running stops them when it next starts.
 
 The control plane gets the text in events: Claude's progress lines, questions
@@ -85,6 +112,11 @@ managed settings: Claude Code 2.1.358 does not let a managed hook approve
 While a question is open, only an answer reaches Claude. On this Mac
 `factory runner task send` counts as the answer; a message from the control
 plane waits and is sent after it, and only its `answer` command answers.
+
+The runner numbers the questions of a round, and answers are keyed by that ID: a
+list, because a question may allow several choices. Claude's tool wants one string
+for each question text, so `claude.Answers` joins them; that format is used nowhere
+else. Task files from v0.1.2, which have no IDs, get them when they are loaded.
 
 Every string in a question is redacted. A round too large for one event
 (`protocol.MaxEventBytes`) is shortened field by field for sending, with the

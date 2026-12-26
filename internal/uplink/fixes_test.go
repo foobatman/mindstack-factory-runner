@@ -145,7 +145,7 @@ func TestLateRevocationKeepsANewEnrollment(t *testing.T) {
 			}
 			close(answered)
 		})
-		http.Error(w, "revoked", http.StatusGone)
+		refuse(w, protocol.CodeRevoked)
 		return true
 	}
 	// A long poll, so that the reply arrives before the change is noticed.
@@ -191,7 +191,7 @@ func TestFailingTaskDoesNotBlockOthers(t *testing.T) {
 		json.Unmarshal(body, &in)
 		if in.TaskID == "t1" {
 			tries++
-			http.Error(w, "broken", http.StatusInternalServerError)
+			refuse(w, protocol.CodeInternal)
 			return true
 		}
 		delivered = true

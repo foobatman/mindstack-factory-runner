@@ -43,8 +43,8 @@ Set up, once:
   factory runner login                    sign in to Claude
   factory runner repo add <owner/name>    approve a repository
   factory runner github-token             save a token for private repos and pull requests
-  factory runner enroll [-url URL] <code> connect this Mac to a control plane
-  factory runner unenroll                 disconnect it
+  factory runner enroll [-url URL] <code> connect this Mac to a control plane; it asks first (-yes: does not)
+  factory runner unenroll                 disconnect it; it asks first (-yes: does not)
   factory runner verify                   check the isolation
   factory runner doctor                   check this Mac
   factory runner version                  print the version
@@ -109,9 +109,9 @@ func dispatch(ctx context.Context, args []string) error {
 	case "repo":
 		return repo(dir, rest)
 	case "enroll":
-		return enroll(ctx, dir, rest)
+		return enroll(ctx, dir, rest, terminal())
 	case "unenroll":
-		return uplink.Remove(dir)
+		return unenroll(ctx, dir, rest, terminal())
 	case "github-token":
 		return saveSecret(dir, runner.GitHubToken, "Paste a fine-grained GitHub token limited to the repo (Contents and Pull requests: read and write)")
 	case "logout":

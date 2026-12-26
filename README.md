@@ -78,7 +78,7 @@ with Homebrew. Then:
 ```sh
 ./factory runner task start -profile node you/repo "Fix the date bug on the invoice page"
 ./factory runner task watch t-1a2b3c
-./factory runner task answer t-1a2b3c              # when Claude asks something
+./factory runner task answer t-1a2b3c              # when Claude asks something; 1,3 picks two options, if it allows several
 ./factory runner task send t-1a2b3c "Also add a test"
 ./factory runner task stop t-1a2b3c
 ./factory runner status
@@ -100,12 +100,30 @@ them to your runner. Get a one-time code from it, then:
 ./factory runner start
 ```
 
+`enroll` shows the address and your approved repositories and asks before it sends
+anything; `-yes` skips the question, which a script needs. Then it prints a
+fingerprint of the key that signs commands, which you can compare with the
+operator's. If the reply is lost, run the same command again.
+
 The runner makes every connection, so no port is opened on your Mac. It accepts
 only signed commands, and only for repositories you approved. The control plane
 receives each task's events: progress, questions and results. Tasks you start
-with `factory runner task start` stay on your Mac. `factory runner unenroll`
-disconnects and stops the tasks that control plane sent. Keep your Mac's clock
-set automatically: the runner will not apply a command that looks expired.
+with `factory runner task start` stay on your Mac.
+
+- **Disconnecting.** `factory runner unenroll` names the tasks it will stop, asks,
+  tells the control plane to revoke this Mac, and forgets it. If the control
+  plane cannot be reached, the Mac is disconnected all the same, and the operator
+  has to revoke the runner ID it prints.
+- **Losing the connection.** After about 90 seconds without contact, tasks from
+  the control plane pause; they go on when it is back. Your own tasks are not
+  affected.
+- **A new Mac.** Do not carry the enrollment over by copying
+  `~/.mindstack-factory`: the copy will not connect, and `factory runner status`
+  says so. Run `factory runner unenroll` on the copy, which leaves the first Mac
+  connected, then `enroll`.
+- **The clock.** Keep it set automatically: the control plane refuses requests
+  from a Mac whose clock is wrong, and the runner will not apply a command that
+  looks expired.
 
 ## What the microVM can reach
 

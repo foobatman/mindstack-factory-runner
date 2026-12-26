@@ -23,7 +23,6 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/internal/runner"
 	"github.com/foobatman/mindstack-factory-runner/internal/sandbox/msb"
-	"github.com/foobatman/mindstack-factory-runner/internal/uplink"
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
@@ -302,12 +301,11 @@ func status(ctx context.Context, dir config.Dir) error {
 	} else {
 		fmt.Println("setup: complete")
 	}
-	switch id, err := uplink.Load(dir); {
-	case err != nil:
+	link, err := connection(dir)
+	if err != nil {
 		return err
-	case id != nil:
-		fmt.Printf("control plane: %s as %s (%s)\n", id.URL, plain(id.Owner), plain(id.RunnerID))
 	}
+	fmt.Print(link)
 	fmt.Println("tasks:")
 	return task(ctx, dir, []string{"list"})
 }

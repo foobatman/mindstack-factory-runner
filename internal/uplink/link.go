@@ -1,9 +1,10 @@
 package uplink
 
 import (
-	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,9 @@ type Tasks interface {
 	Delivered(task string, n int)
 	StopRemote(runnerID, reason string)
 	StopOthers(runnerID, reason string)
+	// Renew says that a sync sent at the given time was completed, so the
+	// control plane's tasks may run until length after it.
+	Renew(sent time.Time, length time.Duration)
 }
 
 // Options configure Run.
@@ -47,12 +51,25 @@ type state struct {
 	RunnerID string         `json:"runner_id"`
 	LastSeq  uint64         `json:"last_seq"`
 	Acks     []protocol.Ack `json:"acks,omitempty"`
+	// Duplicate is set when another runner has taken over this identity. It is
+	// here for "status" to read; a runner that starts tries again.
+	Duplicate bool `json:"duplicate,omitempty"`
 }
 
 func statePath(dir config.Dir) string { return dir.Path("config", "control-plane-state.json") }
 
-// errRevoked means the control plane no longer accepts this runner.
-var errRevoked = errors.New("this runner was revoked")
+var (
+	// errRevoked means the control plane no longer accepts this runner.
+	errRevoked = errors.New("this runner was revoked")
+	// errDuplicate means a newer runner process uses the same identity.
+	errDuplicate = errors.New("another runner took over")
+	// errOutdated means a held sync was given up because this Mac's report
+	// changed. It says nothing about the control plane.
+	errOutdated = errors.New("the report changed")
+)
+
+// maxLease bounds what the server can ask for.
+const maxLease = time.Hour
 
 // Run keeps this Mac connected until ctx ends. It waits while the Mac is not
 // enrolled, so enrolling does not need a restart.
@@ -69,6 +86,10 @@ func Run(ctx context.Context, o Options) {
 	if o.backoff == 0 {
 		o.backoff = time.Second
 	}
+	b := make([]byte, 16)
+	rand.Read(b)
+	instance := hex.EncodeToString(b)
+	superseded, copied := "", "" // the runner ids this was found of
 	for ctx.Err() == nil {
 		id, err := Load(o.Dir)
 		if err != nil {
@@ -87,14 +108,29 @@ func Run(ctx context.Context, o Options) {
 			sleep(ctx, 10*o.poll)
 			continue
 		}
-		l, err := newLink(o, id)
+		if id.Copied() {
+			if copied != id.RunnerID {
+				copied = id.RunnerID
+				o.Log.Error(CopiedProblem)
+			}
+			o.Tasks.StopRemote(id.RunnerID, "the runner's folder was copied from another Mac")
+			sleep(ctx, 10*o.poll)
+			continue
+		}
+		if superseded == id.RunnerID {
+			sleep(ctx, 10*o.poll)
+			continue
+		}
+		l, err := newLink(o, id, instance)
 		if err != nil {
 			o.Log.Warn("control plane settings", "error", err)
 			sleep(ctx, 10*o.poll)
 			continue
 		}
 		o.Log.Info("connecting to the control plane", "url", id.URL, "runner", id.RunnerID)
-		l.run(ctx)
+		if errors.Is(l.run(ctx), errDuplicate) {
+			superseded = id.RunnerID
+		}
 	}
 }
 
@@ -112,9 +148,12 @@ type link struct {
 	verifier *protocol.Verifier
 	client   *http.Client
 	state    state
+	instance string
+	lease    time.Duration
+	synced   time.Time // when the last completed sync was sent; at first, now
 }
 
-func newLink(o Options, id *Identity) (*link, error) {
+func newLink(o Options, id *Identity, instance string) (*link, error) {
 	if _, err := CheckURL(id.URL); err != nil {
 		return nil, err
 	}
@@ -126,7 +165,7 @@ func newLink(o Options, id *Identity) (*link, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &link{Options: o, id: id, key: key, client: httpClient(),
+	l := &link{Options: o, id: id, key: key, client: httpClient(), instance: instance, lease: protocol.LeaseLength, synced: time.Now(),
 		verifier: &protocol.Verifier{RunnerID: id.RunnerID, Key: control}}
 	err = config.ReadJSON(statePath(o.Dir), &l.state)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -136,6 +175,10 @@ func newLink(o Options, id *Identity) (*link, error) {
 		l.state = state{RunnerID: id.RunnerID}
 	}
 	l.verifier.SetLastSeq(l.state.LastSeq)
+	if l.state.Duplicate { // before a restart
+		l.state.Duplicate = false
+		return l, l.save()
+	}
 	return l, nil
 }
 
@@ -151,8 +194,9 @@ func (l *link) current() bool {
 	return err == nil && id != nil && id.RunnerID == l.id.RunnerID
 }
 
-// run syncs and sends events until the identity changes or ctx ends.
-func (l *link) run(ctx context.Context) {
+// run syncs and sends events until the identity changes, another runner takes
+// over (errDuplicate) or ctx ends.
+func (l *link) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	sent := make(chan struct{})
@@ -171,57 +215,62 @@ func (l *link) run(ctx context.Context) {
 				l.Log.Info("connected to the control plane again")
 			}
 			wait, last = l.backoff, ""
-		case ctx.Err() != nil:
+		case ctx.Err() != nil, errors.Is(err, errOutdated):
+		case errors.Is(err, errDuplicate):
+			l.Log.Error(DuplicateProblem)
+			l.Tasks.StopRemote(l.id.RunnerID, "another runner took over this Mac's connection")
+			if l.current() {
+				l.state.Duplicate = true
+				if err := l.save(); err != nil {
+					l.Log.Error("saving the control plane state", "error", err)
+				}
+			}
+			return errDuplicate
 		case errors.Is(err, errRevoked):
 			l.Log.Warn("the control plane revoked this runner; stopping its tasks. Enroll again to reconnect")
 			l.Tasks.StopRemote(l.id.RunnerID, "this runner was revoked")
 			// The answer may be late: this Mac may have been enrolled again
 			// while the request was on its way, and that must be kept.
 			if !l.current() {
-				return
+				return nil
 			}
 			if err := Remove(l.Dir); err != nil {
 				l.Log.Error("removing the control plane settings", "error", err)
 			}
-			return
+			return nil
 		default:
 			if err.Error() != last {
 				last = err.Error()
-				l.Log.Warn("control plane", "error", last)
+				if refusal(err) == protocol.CodeClockSkew {
+					l.Log.Error(clockProblem, "error", last)
+				} else {
+					l.Log.Warn("control plane", "error", last)
+				}
 			}
 			sleep(ctx, wait)
 			wait = min(2*wait, 30*l.backoff)
 		}
 	}
+	return nil
 }
 
 // post sends one signed request.
 func (l *link) post(ctx context.Context, path string, in, out any) error {
-	body, err := json.Marshal(in)
-	if err != nil {
-		return err
-	}
 	ctx, cancel := context.WithTimeout(ctx, l.timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.id.URL+path, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if err := protocol.SignRequest(req, body, l.id.RunnerID, l.key, time.Now()); err != nil {
-		return err
-	}
-	err = do(l.client, req, out)
-	var status *statusError
-	if errors.As(err, &status) && status.code == http.StatusGone {
+	err := post(ctx, l.client, l.id.URL, l.id.RunnerID, l.key, path, in, out)
+	switch refusal(err) {
+	case protocol.CodeRevoked:
 		return errRevoked
+	case protocol.CodeDuplicateRunner:
+		return errDuplicate
 	}
 	return err
 }
 
 func (l *link) report() protocol.SyncRequest {
 	free, limit, live := l.Tasks.Report(l.id.RunnerID)
-	return protocol.SyncRequest{Version: l.Version, FreeSlots: free, MaxSlots: limit, Live: live,
+	return protocol.SyncRequest{Version: l.Version, Protocol: protocol.Version, Instance: l.instance, FreeSlots: free, MaxSlots: limit, Live: live,
 		SignedIn: l.SignedIn == nil || l.SignedIn()}
 }
 
@@ -229,18 +278,23 @@ func (l *link) report() protocol.SyncRequest {
 // given up and made again as soon as the report is out of date, so that a slot
 // that frees up is offered at once. Nothing is lost: commands are sent again
 // until acknowledged.
+//
+// A call that is given up does not renew the lease. So once a third of the lease
+// has gone by, the call is left alone until it completes, however often the
+// report changes: a held call is much shorter than the rest of the lease.
 func (l *link) sync(ctx context.Context) error {
 	// Acks are read before the report, so a report that carries an ack also
 	// shows its effect.
 	acks := slices.Clone(l.state.Acks)
 	in := l.report()
-	in.Acks = acks
+	in.Acks, in.LastSeq = acks, l.verifier.LastSeq()
 
 	held, abandon := context.WithCancel(ctx)
 	defer abandon()
 	done := make(chan struct{})
 	defer close(done)
 	stale := make(chan struct{})
+	keep := l.synced.Add(l.lease / 3)
 	go func() {
 		t := time.NewTicker(l.poll)
 		defer t.Stop()
@@ -251,8 +305,9 @@ func (l *link) sync(ctx context.Context) error {
 			case <-t.C:
 			}
 			now := l.report()
-			if now.FreeSlots != in.FreeSlots || now.MaxSlots != in.MaxSlots || now.SignedIn != in.SignedIn ||
-				!slices.Equal(now.Live, in.Live) || l.changed() {
+			outdated := now.FreeSlots != in.FreeSlots || now.MaxSlots != in.MaxSlots || now.SignedIn != in.SignedIn ||
+				!slices.Equal(now.Live, in.Live)
+			if outdated && time.Now().Before(keep) || l.changed() {
 				close(stale)
 				abandon()
 				return
@@ -265,11 +320,18 @@ func (l *link) sync(ctx context.Context) error {
 	if err := l.post(held, protocol.PathSync, in, &out); err != nil {
 		select {
 		case <-stale:
-			return nil
+			return errOutdated
 		default:
 			return err
 		}
 	}
+	if out.LeaseSeconds > 0 {
+		l.lease = time.Duration(min(out.LeaseSeconds, int(maxLease/time.Second))) * time.Second
+	}
+	// Counted from the start of the call, as the server does. Told last, so that
+	// a command to stop a task comes before the task can go on.
+	l.synced = start
+	defer l.Tasks.Renew(start, l.lease)
 	l.state.Acks = l.state.Acks[len(acks):]
 	if err := l.save(); err != nil {
 		return err
@@ -310,7 +372,7 @@ func (l *link) apply(e *protocol.Envelope) error {
 		l.Log.Warn("refused a command", "error", err)
 	}
 	if err != nil {
-		ack.Error = truncate(err.Error(), 500)
+		ack.Code, ack.Error = protocol.CodeOf(err), truncate(err.Error(), 500)
 	}
 	l.state.Acks = append(l.state.Acks, ack)
 	l.state.LastSeq = l.verifier.LastSeq()
@@ -354,7 +416,7 @@ func (l *link) sendEvents(ctx context.Context) {
 			continue
 		}
 		var out protocol.EventsResponse
-		err = l.post(ctx, protocol.PathEvents, protocol.EventsRequest{TaskID: id, Events: events}, &out)
+		err = l.post(ctx, protocol.PathEvents, protocol.EventsRequest{Instance: l.instance, TaskID: id, Events: events}, &out)
 		var status *statusError
 		switch {
 		case err == nil && out.Saved >= events[0].N:
@@ -366,7 +428,7 @@ func (l *link) sendEvents(ctx context.Context) {
 			l.Log.Warn("the control plane did not take events", "task", id, "error", err)
 			setAside(id)
 		default:
-			if ctx.Err() == nil && !errors.Is(err, errRevoked) { // sync deals with revocation
+			if ctx.Err() == nil && !errors.Is(err, errRevoked) && !errors.Is(err, errDuplicate) { // sync deals with those
 				l.Log.Warn("sending events", "task", id, "error", err)
 			}
 			sleep(ctx, wait)

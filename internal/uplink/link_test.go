@@ -30,6 +30,8 @@ type server struct {
 	acks     []protocol.Ack
 	events   []protocol.Event
 	revoked  bool
+	enrolled []protocol.EnrollRequest
+	syncs    []protocol.SyncRequest
 	// hook, if set, answers a signed request itself and reports that it did.
 	hook func(w http.ResponseWriter, path string, body []byte) bool
 }
@@ -42,16 +44,24 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var in protocol.EnrollRequest
 		json.Unmarshal(body, &in)
 		if in.Code != "good-code" {
-			http.Error(w, "unknown code", http.StatusForbidden)
+			refuse(w, protocol.CodeBadCode)
 			return
 		}
 		device, err := protocol.ParsePublicKey(in.PublicKey)
 		if err != nil {
 			s.t.Error(err)
+			return
+		}
+		if _, err := protocol.VerifyRequest(r, body, device, time.Now()); err != nil || r.Header.Get(protocol.HeaderRunner) != "" {
+			s.t.Errorf("enrollment signature: %v, runner %q", err, r.Header.Get(protocol.HeaderRunner))
+		}
+		s.enrolled = append(s.enrolled, in)
+		if s.hook != nil && s.hook(w, r.URL.Path, body) {
+			return
 		}
 		s.device = device
 		control, _ := protocol.MarshalPublicKey(&s.key.PublicKey)
-		json.NewEncoder(w).Encode(protocol.EnrollResponse{RunnerID: "r1", Owner: "dev", ControlKey: control})
+		json.NewEncoder(w).Encode(protocol.EnrollResponse{RunnerID: "r1", Owner: "dev", ControlKey: control, Replaced: "old-mac"})
 		return
 	}
 	if _, err := protocol.VerifyRequest(r, body, s.device, time.Now()); err != nil {
@@ -61,7 +71,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.revoked {
-		http.Error(w, "revoked", http.StatusGone)
+		refuse(w, protocol.CodeRevoked)
 		return
 	}
 	switch r.URL.Path {
@@ -69,6 +79,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var in protocol.SyncRequest
 		json.Unmarshal(body, &in)
 		s.acks = append(s.acks, in.Acks...)
+		s.syncs = append(s.syncs, in)
 		out := protocol.SyncResponse{}
 		if len(s.acks) == 0 {
 			out.Commands = s.commands
@@ -82,13 +93,31 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// refuse answers as the control plane does when it does not do what was asked.
+func refuse(w http.ResponseWriter, code protocol.ErrorCode) {
+	w.WriteHeader(code.Status())
+	json.NewEncoder(w).Encode(protocol.Error{Code: code, Message: "refused: " + string(code)})
+}
+
 // tasks records what the link does to the task manager.
 type tasks struct {
 	mu      sync.Mutex
 	handled []string
 	unsent  []protocol.Event
 	stopped bool
+	renewed []renewal
 	current []string // the enrollments StopOthers was told to keep
+}
+
+type renewal struct {
+	sent, at time.Time
+	length   time.Duration
+}
+
+func (f *tasks) Renew(sent time.Time, length time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.renewed = append(f.renewed, renewal{sent, time.Now(), length})
 }
 
 func (f *tasks) Report(string) (int, int, []protocol.LiveTask) { return 4, 4, nil }
@@ -176,7 +205,7 @@ func TestLink(t *testing.T) {
 		return len(s.acks) >= 2 && len(s.events) >= 2
 	})
 	s.mu.Lock()
-	if s.acks[0] != (protocol.Ack{ID: "good"}) || s.acks[1].ID != "forged" || s.acks[1].Error == "" {
+	if s.acks[0] != (protocol.Ack{ID: "good"}) || s.acks[1].ID != "forged" || s.acks[1].Code != protocol.AckRefusedCommand || s.acks[1].Error == "" {
 		t.Errorf("acks = %+v", s.acks)
 	}
 	s.mu.Unlock()
