@@ -78,7 +78,7 @@ own credentials. Never ask for them, type them or read them for the developer.
 | --- | --- | --- |
 | `make test` | Vet (including integration test files) and unit tests with the race detector | Every change |
 | `make build` | Builds `./factory-runner`, and `./factory`, which runs it as `./factory runner` | Every change to `cmd/` or `internal/` |
-| `make check-mac` | What pull request CI cannot test, on a Mac | Before pushing to a pull request |
+| `make check-mac` | What pull request CI cannot test, on a Mac | Once, before opening a pull request |
 | `make release` | Publishes `main` as a pre-release, from a Mac | Only when the developer asks |
 | `make integration` | Boots real microVMs and checks isolation | Any change to the sandbox, network, image, harness or a pinned version |
 | `./factory runner image build` | Rebuilds the guest image | After anything in `internal/image` changes |
@@ -97,13 +97,17 @@ GitHub Actions:
 - `promote.yml`, started by hand: makes one of those builds the stable release
   without rebuilding it, and updates the `factory-runner` formula. See [docs/homebrew.md](docs/homebrew.md).
 
-### Test on a Mac before pushing to a pull request
+### Test on a Mac before opening a pull request
 
-Before every push to a pull request, run this on a Mac with Apple silicon:
+Run this once, on a Mac with Apple silicon, when the change is ready and before you
+open the pull request:
 
 ```sh
 make check-mac
 ```
+
+Do not run it for every commit or later push: it takes minutes, and `make test` is
+enough while working. `make release` runs it again before anything is published.
 
 It runs the unit and isolation tests, packs the release archive and installs it
 with Homebrew. It needs a built image and no runner running (ask before stopping
@@ -112,7 +116,7 @@ session has no Mac, say plainly in the pull request that it was not run and that
 `make check-mac` must be.
 
 `make release` publishes `main` from a Mac. Publishing is the developer's
-decision: run it only when asked.
+decision: run it only when asked, never for a commit or a pull request.
 
 ## 4. Layout
 
