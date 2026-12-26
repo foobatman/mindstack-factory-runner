@@ -3,6 +3,7 @@ on:
   pull_request:
   workflow_call: # from build.yml, before publishing
   workflow_dispatch:
+# CI is Linux only here; see "make check-mac" for what a Mac has to check.
 
 permissions:
   contents: read

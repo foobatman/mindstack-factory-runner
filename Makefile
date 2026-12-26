@@ -1,5 +1,5 @@
 # Needs Go 1.24 or later and a C compiler (on a Mac: xcode-select --install).
-.PHONY: build test integration dist
+.PHONY: build test integration dist check-mac
 
 VERSION ?= dev
 
@@ -22,3 +22,16 @@ test:
 integration:
 	go vet -tags integration ./internal/isolation
 	go test -tags integration -count=1 -v -timeout 30m ./internal/isolation
+
+# Everything pull requests cannot check, because their CI is Linux only: run it on
+# an Apple silicon Mac before pushing. Needs a built image and no runner running.
+# It installs the build with Homebrew and removes it again.
+check-mac: VERSION = v$(shell cat VERSION).0-dev.$(shell git rev-parse --short=7 HEAD)
+check-mac:
+	@test "$$(uname -sm)" = "Darwin arm64" || { echo "check-mac needs an Apple silicon Mac" >&2; exit 1; }
+	$(MAKE) test build
+	@./factory status | grep -q '^runner: not running' || { echo "stop the runner first" >&2; exit 1; }
+	$(MAKE) integration
+	$(MAKE) dist VERSION=$(VERSION)
+	test "$$(./factory version)" = "$(VERSION)"
+	packaging/homebrew/check.sh $(VERSION) dist

@@ -40,7 +40,7 @@ The log is `~/.mindstack-factory/logs/runner.log`, moved to `runner.log.1` at
 
 ## For a maintainer
 
-**Every push to `main`** (`build.yml`) runs all checks, publishes the build as a
+**Every push to `main`** (`build.yml`) runs the Linux tests, publishes the build as a
 GitHub pre-release and points `factory-runner-latest` at it. Its version is
 `v<VERSION>.<run number>`, such as `v0.1.42`. Numbers can skip, because builds of
 other branches count too. Raise `VERSION` (`0.1` to `0.2`) when an upgrade needs
@@ -56,8 +56,8 @@ release as stable and points `factory-runner` at it.
 Homebrew does not move people back to a lower version.
 
 `packaging/homebrew/formula.sh` writes a formula from a release's tag and
-`SHA256SUMS`; `publish.sh` commits it to the tap; `check.sh` installs both
-packages on GitHub's Mac in every build.
+`SHA256SUMS`; `publish.sh` commits it to the tap; `check.sh`, part of
+`make check-mac`, installs both packages on a developer's Mac.
 
 Until these three things exist, releases are published and the tap step is
 skipped:

@@ -1,18 +1,15 @@
 name: build
 on:
   push:
-    branches: ["**"]
+    branches: [main]
 
 permissions:
   contents: read
 
-# A newer push to a branch replaces its build. Builds of main always finish.
-concurrency:
-  group: build-${{ github.ref }}-${{ github.ref_name == 'main' && github.run_id || 'latest' }}
-  cancel-in-progress: true
-
 jobs:
-  # microsandbox needs cgo, so the Mac binary is built on a Mac.
+  # The published binary needs cgo and Apple's frameworks, so it is built on a
+  # Mac. Only main gets one: tests run on Linux, and on a developer's Mac with
+  # "make check-mac".
   binary:
     runs-on: macos-15 # Apple silicon
     timeout-minutes: 20
@@ -23,15 +20,7 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - id: version
-        run: |
-          base=$(cat VERSION)
-          if [ "$GITHUB_REF_NAME" = main ]; then
-            v="v$base.$GITHUB_RUN_NUMBER"
-          else
-            v="v$base.0-dev.${GITHUB_SHA::7}"
-          fi
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-      - run: make test
+        run: echo "version=v$(cat VERSION).$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
       - run: make dist VERSION="$VERSION"
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -39,24 +28,17 @@ jobs:
         run: test "$(./factory version)" = "$VERSION"
         env:
           VERSION: ${{ steps.version.outputs.version }}
-      - name: Check that Homebrew installs it
-        run: packaging/homebrew/check.sh "$VERSION" dist
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
       - uses: actions/upload-artifact@v4
         with:
           name: factory-darwin-arm64
           path: dist/
           if-no-files-found: error
-          retention-days: 14
 
   test:
-    if: github.ref_name == 'main'
     uses: ./.github/workflows/test.yml
 
   # Every build of main is a pre-release until promote.yml makes it stable.
   publish:
-    if: github.ref == 'refs/heads/main'
     # Holds HOMEBREW_TAP_TOKEN. Limit this environment to the main branch.
     environment: release
     needs: [binary, test]

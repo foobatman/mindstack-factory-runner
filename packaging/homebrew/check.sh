@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs both packages from a throwaway tap, on a Mac that has Homebrew.
-# For CI: it installs and removes the packages on the machine it runs on.
+# "make check-mac" runs it. It installs and removes the packages on this machine.
 #   check.sh <tag> <folder made by "make dist">
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

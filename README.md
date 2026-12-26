@@ -50,8 +50,7 @@ tar -xzf factory-*.tar.gz
 ```
 
 The binary is not signed by Apple yet, so macOS blocks a copy downloaded with a
-browser. Every branch push also keeps its binary with the run, under Actions, for
-14 days. To build from source instead, run `make build`.
+browser. To build from source instead, run `make build`.
 
 ## Set up
 
