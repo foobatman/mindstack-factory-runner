@@ -1,7 +1,7 @@
-# Closing three gaps in how runners connect
+# Closing gaps in how runners connect
 
 Status: proposed, not approved, nothing built. The code waits for runner PR 8 and
-control plane PR 1 to merge, because all three gaps change files and the database
+control plane PR 1 to merge, because both gaps change files and the database
 schema that those change. This design is written against their branches
 (`claude/project-thread-2ty78r`).
 
@@ -11,10 +11,13 @@ Make it reasonable to connect a second developer. Today:
 
 - a leaked enrollment code lets a stranger in as that developer, and replaces the
   developer's real Mac at once;
-- the runner sends the code before it knows who it is talking to;
-- the Mac's signing key is a file that can be copied to another computer.
+- the runner sends the code before it knows who it is talking to.
 
 Also check in a security document that stays true as the code changes.
+
+**Deferred by the owner (26 December 2026):** protecting the Mac's signing key,
+such as in the Secure Enclave. A compromised laptop is compromised anyway. The
+key stays a file, listed as a known gap.
 
 **Not goals:** moving the control plane's key to KMS, TLS, VPN and limits per
 address (gaps 1 and 5, part AWS setup); Slack; an independent security test.
@@ -26,8 +29,8 @@ address (gaps 1 and 5, part AWS setup); Slack; an independent security test.
 | A code leaks and someone enrolls first | Gets the developer's tasks; the real Mac is cut off | Gets nothing without approval; the real Mac keeps working |
 | A developer is sent to a fake control plane | The code and the Mac trust it | Refused before the code is sent, if the key is built in |
 | Someone sends a complete fake command (their address and their key) | Looks normal | With a built-in control plane, needs `-url` and `-key` and prints a warning |
-| The runner's folder is copied to another computer | The copy can sign; found when both run | The key does not work there |
-| Malware runs as the developer on the Mac | Can read and copy every secret | Cannot copy this key, but **can still sign with it there**, and can still read the Claude and GitHub tokens |
+| The runner's folder is copied to another computer | The copy can sign; found when both run | No change |
+| Malware runs as the developer on the Mac | Can read and copy every secret | No change |
 | The control plane is taken over | Can give work to every Mac | No change |
 
 ## 1. A new Mac waits for approval
@@ -97,44 +100,7 @@ The short fingerprint stays for people.
 new release and enrolling again. Doing KMS before adding developers avoids that.
 Automatic hand-over to a new key is not built.
 
-## 3. The Mac's key lives in the Secure Enclave
-
-**Approaches.**
-
-| | Apple Developer account | Notes |
-| --- | --- | --- |
-| (a) CryptoKit, keeping the key's wrapped form in `secrets/`; Swift linked into the runner: **proposed** | Not expected | Documented API. The build needs `swiftc` (in the command line tools) |
-| (b) The same in a separate helper program | Not expected | No mixed linking, but a second binary to install and protect |
-| (c) Security framework from C, restoring the key from its `toid` attribute | Not expected | No Swift, but `toid` is undocumented |
-| (d) A permanent keychain key | **Yes**, with a provisioning profile | Also limits which programs can use the key |
-
-"Not expected" rests on reports from other projects, not on a run of ours:
-`spikes/secure-enclave/run.sh` tests it on the Mac (build, ad-hoc signature, an
-upgrade keeping the key, a LaunchAgent with the screen locked). If it fails, the
-choice is between (d) and staying with the file.
-
-(d) is the only one that also stops other programs on the same Mac from using the
-key. It is worth revisiting if the company gets a developer account and
-signs releases.
-
-**Design for (a).**
-
-- The key is made with "after first unlock, this device only" and no Touch ID, so
-  a background runner can sign while the screen is locked.
-- `uplink` signs through an interface with two keys behind it: Enclave (macOS)
-  and file (Linux, and tests). `protocol` gets a way to sign a request with it:
-  the key hashes the message itself, so `protocol` passes the message and not its
-  digest. Nothing changes on the wire.
-- The pending-enrollment key is made the same way, so a lost reply still works.
-- On a Mac there is no silent fall back to a file: enrolling fails and says why.
-- A Mac enrolled with a file key keeps working until it enrolls again, and
-  `status` says which kind it has. After this change everyone enrolls again once.
-- The control plane cannot check where a key lives (no attestation for a command
-  line program), so it does not record or decide anything by it.
-- A Swift library is linked only on macOS, so Linux CI does not build it.
-  `make check-mac` does, and tests the key.
-
-## 4. The security document
+## 3. The security document
 
 `docs/security.md` in the control plane repository, with a link from the runner's
 README and `CLAUDE.md`. It describes the code as it is:
@@ -142,8 +108,8 @@ README and `CLAUDE.md`. It describes the code as it is:
 1. What is protected, and from whom.
 2. The boundaries: developer's Mac, microVM, control plane, GitHub, Claude.
 3. Each protection, where the code enforces it and which test checks it.
-4. **Known gaps**, each with its risk and what would close it: the signing key in
-   a file, no TLS or per-address limits yet, approval by one operator, takeover
+4. **Known gaps**, each with its risk and what would close it: the Mac's signing key in
+   a file (deferred), no TLS or per-address limits yet, approval by one operator, takeover
    of the control plane, tokens readable by programs on the Mac, the Claude token
    inside the guest, planted instructions untested, no independent review.
 5. What to do when a Mac is lost or a code, key or token leaks.
