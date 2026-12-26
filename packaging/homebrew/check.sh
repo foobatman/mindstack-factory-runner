@@ -13,7 +13,16 @@ if brew list --formula | grep -q '^factory-runner'; then
   exit 1
 fi
 work=$(mktemp -d)
-trap 'brew uninstall --force factory-runner factory-runner-latest >/dev/null 2>&1; brew untap "$tap"; rm -rf "$work"' EXIT
+# "brew test" turns developer mode on; put it back as it was.
+developer=$(brew developer)
+cleanup() {
+  # Under "set -e" one failure here would skip the rest and fail the check.
+  brew uninstall --force factory-runner factory-runner-latest >/dev/null 2>&1 || true
+  brew untap "$tap" || echo "check: could not untap $tap" >&2
+  case $developer in *disabled*) brew developer off >/dev/null 2>&1 || true ;; esac
+  rm -rf "$work"
+}
+trap cleanup EXIT
 mkdir "$work/Formula"
 for name in factory-runner factory-runner-latest; do
   "$here/formula.sh" "$name" "$1" "$dist/SHA256SUMS" "file://$dist" "$tap" > "$work/$name.rb"
