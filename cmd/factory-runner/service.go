@@ -23,6 +23,7 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/internal/runner"
 	"github.com/foobatman/mindstack-factory-runner/internal/sandbox/msb"
+	"github.com/foobatman/mindstack-factory-runner/internal/uplink"
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
@@ -301,7 +302,7 @@ func status(ctx context.Context, dir config.Dir) error {
 	} else {
 		fmt.Println("setup: complete")
 	}
-	link, err := connection(dir)
+	link, err := connection(dir, runnerRunning(dir), time.Now())
 	if err != nil {
 		return err
 	}
@@ -383,19 +384,40 @@ func (l *logFile) Write(p []byte) (int, error) {
 
 func (l *logFile) Close() error { return l.f.Close() }
 
-// notifyQuestion shows a Mac notification. The text is fixed: nothing from the
-// guest goes into the script.
+// notifyQuestion tells the owner that a task waits for an answer.
 func notifyQuestion(log *slog.Logger) func() {
+	return func() { notify(log, "Claude needs an answer. Run: factory runner status") }
+}
+
+// notifyAlert tells the owner that this Mac is not connected any more.
+func notifyAlert(log *slog.Logger) func(uplink.Alert) {
+	return func(a uplink.Alert) {
+		if text := alertText(a); text != "" {
+			notify(log, text)
+		}
+	}
+}
+
+func alertText(a uplink.Alert) string {
+	switch a {
+	case uplink.AlertRevoked:
+		return "The control plane disconnected this Mac. Run: factory runner status"
+	case uplink.AlertDuplicate:
+		return "Another runner took over this Mac's connection. Run: factory runner status"
+	}
+	return ""
+}
+
+// notify shows a Mac notification. The text must be one of the program's own:
+// it goes into a script, so nothing from the guest or a server may be in it.
+func notify(log *slog.Logger, text string) {
 	if runtime.GOOS != "darwin" {
-		return nil
+		return
 	}
-	return func() {
-		go func() {
-			err := exec.Command("/usr/bin/osascript", "-e",
-				`display notification "Claude needs an answer. Run: factory runner status" with title "factory"`).Run()
-			if err != nil {
-				log.Warn("could not show a notification", "error", err)
-			}
-		}()
-	}
+	go func() {
+		err := exec.Command("/usr/bin/osascript", "-e", `display notification "`+text+`" with title "factory"`).Run()
+		if err != nil {
+			log.Warn("could not show a notification", "error", err)
+		}
+	}()
 }

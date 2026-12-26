@@ -1,0 +1,381 @@
+package uplink
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/foobatman/mindstack-factory-runner/internal/config"
+	"github.com/foobatman/mindstack-factory-runner/protocol"
+)
+
+// Status is what the link last knew of the control plane. The link keeps it in a
+// file for "factory runner status", which is another process. It is for people
+// only: nothing is decided by it, and it may be missing, damaged or old.
+type Status struct {
+	RunnerID string `json:"runner_id"`
+	// Connected is set while syncs succeed. It is only true of the process that
+	// wrote it, and only for as long as LastContact is recent.
+	Connected bool `json:"connected"`
+	// LastContact is when the control plane last accepted a call.
+	LastContact time.Time `json:"last_contact,omitzero"`
+	Trouble     *Trouble  `json:"trouble,omitempty"`
+	// Clock is how far this Mac's clock was off at the last reply.
+	Clock *Clock `json:"clock,omitempty"`
+	// Disconnected is set once the control plane has ended the enrollment. It
+	// outlives the identity, until the next enrollment or unenroll.
+	Disconnected *Disconnected `json:"disconnected,omitempty"`
+}
+
+// Clock compares this Mac's clock with the control plane's.
+type Clock struct {
+	Ahead int       `json:"ahead"` // seconds; negative if this Mac is behind
+	At    time.Time `json:"at"`
+}
+
+// Disconnected is when the control plane ended an enrollment.
+type Disconnected struct {
+	URL string    `json:"url"`
+	At  time.Time `json:"at"`
+}
+
+// Alert is something the owner is told at once.
+type Alert string
+
+// The alerts.
+const (
+	AlertRevoked   Alert = "revoked"
+	AlertDuplicate Alert = "duplicate"
+)
+
+// Trouble is why the last sync failed.
+type Trouble struct {
+	// Code is the control plane's reason for refusing, codeLocal, or empty if
+	// it could not be reached.
+	Code  string    `json:"code,omitempty"`
+	Text  string    `json:"text,omitempty"`
+	Since time.Time `json:"since"`
+}
+
+// Trouble that is not a refusal.
+const (
+	codeLocal      = "local"       // on this Mac, such as a full disk
+	codeNotCurrent = "not_current" // a command that looks expired, or valid too long
+)
+
+const (
+	// defaultStatusEvery is how often the file is written if only times change.
+	defaultStatusEvery = 30 * time.Second
+	// freshFor is how old a contact may be and still count as being connected.
+	// A held sync and the time between two writes fit in it.
+	freshFor = protocol.LeaseLength
+	// clockShown is the smallest clock difference worth showing. The control
+	// plane's Date header counts whole seconds, and a reply takes time.
+	clockShown = 30 * time.Second
+	// clockRight is when a difference that was logged counts as gone.
+	clockRight = 15 * time.Second
+)
+
+func statusPath(dir config.Dir) string { return dir.Path("config", "control-plane-status.json") }
+
+// readStatus returns nothing if the file is missing or damaged.
+func readStatus(dir config.Dir) Status {
+	var s Status
+	if config.ReadJSON(statusPath(dir), &s) != nil {
+		return Status{}
+	}
+	return s
+}
+
+// Starting notes that a new runner process has not reached the control plane
+// yet, so that "status" does not repeat what an earlier process saw.
+func Starting(dir config.Dir) {
+	s := readStatus(dir)
+	if s.Connected || s.Trouble != nil || s.Clock != nil {
+		s.Connected, s.Trouble, s.Clock = false, nil, nil
+		config.WriteJSON(statusPath(dir), s)
+	}
+}
+
+// recorder keeps the status file of one enrollment.
+type recorder struct {
+	path  string
+	every time.Duration
+	log   *slog.Logger
+
+	mu      sync.Mutex
+	status  Status
+	written time.Time
+	failed  bool          // a write failed, which was logged
+	clock   time.Duration // the clock difference that was logged
+}
+
+func newRecorder(o Options, runnerID string) *recorder {
+	r := &recorder{path: statusPath(o.Dir), every: o.statusEvery, log: o.Log, status: readStatus(o.Dir)}
+	if r.status.RunnerID != runnerID {
+		r.status = Status{RunnerID: runnerID}
+	}
+	r.status.Disconnected = nil // it was not finished: the identity is still here
+	return r
+}
+
+// update changes the status and writes it if people would notice, or if the
+// file has become old.
+func (r *recorder) update(change func(*Status)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.updateLocked(false, change)
+}
+
+// updateLocked is update with r.mu held. With notable, it always writes.
+func (r *recorder) updateLocked(notable bool, change func(*Status)) {
+	if r.status.Disconnected != nil {
+		return // events may still be on their way
+	}
+	was := r.status
+	change(&r.status)
+	noticed := notable || r.status.Disconnected != nil || was.Connected != r.status.Connected || (was.Trouble == nil) != (r.status.Trouble == nil) ||
+		was.Trouble != nil && *was.Trouble != *r.status.Trouble
+	// Go's own clock stands still while a Mac sleeps, so the wall clock is used.
+	since := time.Now().Round(0).Sub(r.written.Round(0))
+	if !noticed && since >= 0 && since < r.every {
+		return
+	}
+	r.written = time.Now()
+	if err := config.WriteJSON(r.path, r.status); err != nil && !r.failed {
+		r.failed = true
+		r.log.Warn("saving what the status command shows", "error", err)
+	}
+}
+
+// measured notes how far this Mac's clock is off, and logs it when that changes.
+func (r *recorder) measured(c *Clock) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ahead := time.Duration(c.Ahead) * time.Second
+	changed := (ahead-r.clock).Abs() >= clockShown || r.clock != 0 && ahead.Abs() < clockRight
+	if changed {
+		if ahead.Abs() < clockShown {
+			r.clock = 0
+			r.log.Info("this Mac's clock agrees with the control plane's again")
+		} else {
+			r.clock = ahead
+			r.log.Warn(c.problem() + "; " + setClock)
+		}
+	}
+	r.updateLocked(changed, func(s *Status) { s.Clock = c })
+}
+
+// problem says how far the clock is off.
+func (c *Clock) problem() string {
+	d, side := time.Duration(c.Ahead)*time.Second, "ahead of"
+	if d < 0 {
+		d, side = -d, "behind"
+	}
+	return fmt.Sprintf("this Mac's clock is %s %s the control plane", span(d), side)
+}
+
+const setClock = "set the clock automatically in System Settings > General > Date & Time"
+
+// clockRefusal explains a refusal for the clock. c may be nil.
+func clockRefusal(c *Clock) string {
+	if c == nil || (time.Duration(c.Ahead)*time.Second).Abs() < clockShown {
+		return "this Mac's clock is wrong; " + setClock
+	}
+	return fmt.Sprintf("%s, and at most %s are allowed; %s", c.problem(), span(protocol.MaxClockSkew), setClock)
+}
+
+// clockAhead is how far this Mac's clock is ahead of a reply's Date header. The
+// reply is dated when it is sent, which for a held call is long after the
+// request, so it is compared with the time it was received.
+//
+// wall and awake are how long the call took by the wall clock and by Go's own.
+// If they differ, the Mac slept or its clock was set, and the reply may have
+// been waiting for a while: it says nothing then.
+func clockAhead(date string, received time.Time, wall, awake time.Duration) (time.Duration, bool) {
+	sent, err := http.ParseTime(date)
+	if err != nil || (wall-awake).Abs() > 2*time.Second {
+		return 0, false
+	}
+	return received.Round(0).Sub(sent).Truncate(time.Second), true
+}
+
+// contact notes that the control plane accepted a call.
+func (r *recorder) contact() {
+	r.update(func(s *Status) { s.LastContact = time.Now() })
+}
+
+// connected notes that a sync was completed.
+func (r *recorder) connected() {
+	r.update(func(s *Status) { s.Connected, s.Trouble = true, nil })
+}
+
+// trouble notes that a sync failed. The time stays that of the first failure of
+// its kind.
+func (r *recorder) trouble(code, text string) {
+	r.update(func(s *Status) {
+		since := time.Now()
+		if s.Trouble != nil && s.Trouble.Code == code {
+			since = s.Trouble.Since
+		}
+		s.Connected, s.Trouble = false, &Trouble{Code: code, Text: oneLine(text, 200), Since: since}
+	})
+}
+
+// disconnected notes that the control plane ended the enrollment.
+func (r *recorder) disconnected(url string) {
+	r.update(func(s *Status) {
+		*s = Status{RunnerID: s.RunnerID, LastContact: s.LastContact, Disconnected: &Disconnected{URL: url, At: time.Now()}}
+	})
+}
+
+// reason says in a few words why the control plane could not be reached.
+func reason(err error) string {
+	var (
+		dns     *net.DNSError
+		timeout net.Error
+		syntax  *json.SyntaxError
+		status  *statusError
+		address *url.Error
+	)
+	switch {
+	case errors.As(err, &status) && status.refused == nil:
+		return fmt.Sprintf("something else answered at its address: %d %s", status.status, status.text)
+	case errors.As(err, &syntax):
+		return "something else answered at its address"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
+		return "no answer in time"
+	case errors.As(err, &dns):
+		return "its address was not found"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETDOWN):
+		return "no network connection"
+	case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET):
+		return "the connection was cut off"
+	case errors.As(err, &address):
+		err = address.Err // without the address, which status shows already
+	}
+	return err.Error()
+}
+
+// Describe says, for people, how the link to the control plane is doing, a line
+// each. running is whether a runner is up now.
+func Describe(dir config.Dir, id *Identity, running bool, now time.Time) []string {
+	s := readStatus(dir)
+	if id == nil {
+		if s.Disconnected == nil {
+			return nil
+		}
+		// "Revoked" covers both: the control plane does not say which it was.
+		url := oneLine(s.Disconnected.URL, 200)
+		return []string{fmt.Sprintf("%s disconnected this Mac on %s and stopped its tasks: %s was revoked, by the operator or because "+
+			"you enrolled another Mac. To connect again, get a new code and run factory runner enroll -url %s <code>. "+
+			"To clear this message, run factory runner unenroll",
+			url, s.Disconnected.At.Local().Format("2 Jan at 15:04"), oneLine(s.RunnerID, 64), url)}
+	}
+	if p := Problem(dir, id); p != "" {
+		return []string{"not connected: " + p}
+	}
+	if s.RunnerID != id.RunnerID {
+		s = Status{}
+	}
+	age := now.Sub(s.LastContact)
+	last := "no contact yet"
+	if !s.LastContact.IsZero() {
+		last = "last contact " + span(age) + " ago"
+	}
+	clock := s.Clock // only as good as it is recent
+	if clock != nil && (now.Sub(clock.At) > freshFor || clock.At.Sub(now) > 5*time.Second) {
+		clock = nil
+	}
+	const pauses = "Its tasks pause after 90 seconds without contact and go on when it is back"
+	switch {
+	case !running:
+		return []string{"not checked, because the runner is not running (" + last + "): run factory runner start"}
+	case s.Trouble != nil:
+		text, since := oneLine(s.Trouble.Text, 200), clockTime(s.Trouble.Since, now)
+		switch s.Trouble.Code {
+		case "":
+			return []string{fmt.Sprintf("cannot reach it since %s: %s (%s). %s", since, text, last, pauses)}
+		case codeLocal:
+			return []string{fmt.Sprintf("not working since %s, because of a problem on this Mac: %s", since, text)}
+		case codeNotCurrent:
+			return []string{fmt.Sprintf("connected, but since %s its commands look out of date, so this Mac does not take them: %s", since, clockRefusal(clock))}
+		}
+		return []string{fmt.Sprintf("refused since %s: %s (%s). %s", since, refusedBecause(s.Trouble, clock), last, pauses)}
+	case s.LastContact.IsZero():
+		return []string{"connecting: no contact yet"}
+	// A contact in the future means that the clock was changed.
+	case age < -5*time.Second:
+		return []string{"connecting: no contact since this Mac's clock was changed"}
+	case !s.Connected:
+		return []string{"connecting (" + last + ")"}
+	case age > freshFor:
+		return []string{"no contact for " + span(age) + "; the runner keeps trying. " + pauses}
+	}
+	lines := []string{"connected (" + last + ")"}
+	if clock != nil && (time.Duration(clock.Ahead)*time.Second).Abs() >= clockShown {
+		lines = append(lines, fmt.Sprintf("%s; work stops at %s; %s", clock.problem(), span(protocol.MaxClockSkew), setClock))
+	}
+	return lines
+}
+
+// refusedBecause explains a refusal and how to end it. The control plane's own
+// words are used only for a code this version does not know.
+func refusedBecause(t *Trouble, clock *Clock) string {
+	const again = "Run factory runner unenroll, then enroll with a new code"
+	switch protocol.ErrorCode(t.Code) {
+	case protocol.CodeClockSkew:
+		return clockRefusal(clock)
+	case protocol.CodeUnknownRunner:
+		return "it does not know this Mac. " + again
+	case protocol.CodeBadSignature:
+		return "it does not accept this Mac's key. " + again
+	case protocol.CodeRateLimited:
+		return "this Mac asked too often. The runner tries again by itself"
+	case protocol.CodeRepeatedRequest:
+		return "it has had the same request before. The runner tries again by itself"
+	case protocol.CodeInternal:
+		return "it has a fault of its own. The runner tries again by itself; if this lasts, tell its operator"
+	case protocol.CodeBadRequest, protocol.CodeTooLarge:
+		return "it does not understand this runner. Update the runner, or ask its operator"
+	}
+	return fmt.Sprintf("%s (%s). Ask its operator", oneLine(t.Text, 200), oneLine(t.Code, 40))
+}
+
+// span is a length of time in words, rounded down.
+func span(d time.Duration) string {
+	d = max(d, 0)
+	n, unit := int(d/time.Second), "second"
+	switch {
+	case d >= 48*time.Hour:
+		n, unit = int(d/(24*time.Hour)), "day"
+	case d >= 2*time.Hour:
+		n, unit = int(d/time.Hour), "hour"
+	case d >= 2*time.Minute:
+		n, unit = int(d/time.Minute), "minute"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
+}
+
+// clockTime is a time of day, with the date unless it is today.
+func clockTime(t, now time.Time) string {
+	t, now = t.Local(), now.Local()
+	if t.Format(time.DateOnly) == now.Format(time.DateOnly) {
+		return t.Format("15:04")
+	}
+	return t.Format("2 Jan 15:04")
+}

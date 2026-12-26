@@ -114,18 +114,26 @@ with `factory runner task start` stay on your Mac.
   tells the control plane to revoke this Mac, and forgets it. If the control
   plane cannot be reached, the Mac is disconnected all the same, and the operator
   has to revoke the runner ID it prints.
+- **Is it connected?** `factory runner status` says so, with the time of the last
+  contact. Otherwise it says since when the control plane cannot be reached or
+  refuses this Mac, why, and what to do.
 - **Losing the connection.** After about 90 seconds without contact, tasks from
   the control plane pause; they go on when it is back. Your own tasks are not
   affected.
+- **Being disconnected.** If the control plane revokes this Mac, its tasks stop
+  and a notification appears. `factory runner status` keeps saying so until you
+  enroll again, or run `factory runner unenroll` to clear it. A notification also
+  appears if a copy of this runner takes over the connection.
 - **A new Mac.** Do not carry the enrollment over by copying
   `~/.mindstack-factory`: the copy will not connect, and `factory runner status`
   says so. Run `factory runner unenroll` on the copy, which leaves the first Mac
   connected, then `enroll`. Enrolling the new Mac replaces the old one if both
   belong to the same person: the old one is disconnected and its tasks from the
   control plane stop.
-- **The clock.** Keep it set automatically: the control plane refuses requests
-  from a Mac whose clock is wrong, and the runner will not apply a command that
-  looks expired.
+- **The clock.** Keep it set automatically (System Settings > General > Date &
+  Time): the control plane refuses requests from a Mac whose clock is more than 5
+  minutes off, and the runner will not apply a command that looks expired.
+  `factory runner status` shows a difference of 30 seconds or more.
 
 ## What the microVM can reach
 
@@ -153,6 +161,27 @@ to GitHub.
   exporting it, so Docker is not needed. Ubuntu packages are not version-pinned.
 - **The GitHub token is your own**, until the control plane issues one-hour tokens.
 - **The guest helper is a short Python script**, not Go.
+
+## Lost or stolen Mac
+
+Do all three, from another computer:
+
+1. **Revoke the Mac on the control plane**, or ask its operator to. This stops its
+   tasks from the control plane and any new ones:
+
+   ```sh
+   factory control-plane runner list             # find its ID
+   factory control-plane runner revoke <id>
+   ```
+
+2. **Sign out of Claude everywhere**: choose "Log out of all devices" in your
+   Claude account's settings. The Mac holds a Claude sign-in, which the control
+   plane cannot cancel.
+3. **Delete the GitHub token** in your
+   [GitHub settings](https://github.com/settings/personal-access-tokens).
+
+Tasks started on the Mac itself, and the code in `~/.mindstack-factory`, are not
+reached by revoking it. FileVault protects those.
 
 ## If your Claude sign-in may have leaked
 

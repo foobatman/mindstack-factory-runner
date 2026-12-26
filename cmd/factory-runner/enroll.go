@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/internal/runner"
@@ -156,6 +157,10 @@ func unenroll(ctx context.Context, dir config.Dir, args []string, c console) err
 	}
 	id, loadErr := uplink.Load(dir)
 	if id == nil && loadErr == nil {
+		if len(uplink.Describe(dir, nil, false, time.Now())) > 0 {
+			fmt.Fprintln(c.out, "The control plane has already disconnected this Mac. factory runner status no longer says so.")
+			return uplink.Remove(dir)
+		}
 		fmt.Fprintln(c.out, "This Mac is not enrolled with a control plane.")
 		return nil
 	}
@@ -229,16 +234,19 @@ func remoteTasks(dir config.Dir, runnerID string) ([]runner.Task, error) {
 	return tasks, nil
 }
 
-// connection describes the enrollment for "status", and why it does not
-// connect if it cannot. It is empty if this Mac is not enrolled.
-func connection(dir config.Dir) (string, error) {
+// connection describes the enrollment for "status": how the link is doing, or
+// that the control plane ended it. It is empty if this Mac is not enrolled.
+func connection(dir config.Dir, running bool, now time.Time) (string, error) {
 	id, err := uplink.Load(dir)
-	if err != nil || id == nil {
+	if err != nil {
 		return "", err
 	}
-	s := fmt.Sprintf("control plane: %s as %s (%s)\n", id.URL, plain(id.Owner), plain(id.RunnerID))
-	if p := uplink.Problem(dir, id); p != "" {
-		s += "control plane: not connected: " + p + "\n"
+	s := ""
+	if id != nil {
+		s = fmt.Sprintf("control plane: %s as %s (%s)\n", id.URL, plain(id.Owner), plain(id.RunnerID))
+	}
+	for _, line := range uplink.Describe(dir, id, running, now) {
+		s += "control plane: " + plain(line) + "\n"
 	}
 	return s, nil
 }

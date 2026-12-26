@@ -68,11 +68,29 @@ decoded strictly, everything else leniently.
   aside for longer each time (up to a minute) while the others go on.
 - **Enrollments.** A task remembers the runner ID of the enrollment that sent
   it. Only that enrollment's control plane hears about it or can act on it.
+- **Status file.** `factory runner status` is another process, so the link keeps
+  `config/control-plane-status.json` for it: the last accepted call, the current
+  trouble and its start, and the clock difference. It is written when one of these
+  changes in a way people would notice, and otherwise at most every 30 seconds.
+  Nothing is decided by it, and a missing or damaged one is ignored. A starting
+  runner clears what an earlier one saw. "Connected" needs a running runner, a
+  sync that succeeded and a contact in the last 90 seconds.
+- **Clock.** The runner compares the time it receives a reply, refusals included,
+  with the reply's `Date` header. The round trip is not halved out: a held call is
+  answered long after it was sent, and `Date` is the time of the answer. A call
+  during which the Mac slept or its clock was set is not used. This is only shown
+  (from 30 seconds) and logged once per change; `protocol.MaxClockSkew` is what the
+  control plane enforces.
 - A command from the control plane cannot touch a task started on this Mac, and
   such tasks are never reported to it.
 - A revoked runner stops the control plane's tasks and forgets it. So does
   `factory runner unenroll`, after asking the control plane to revoke it: a running runner stops those tasks, and one that
-  was not running stops them when it next starts.
+  was not running stops them when it next starts. After a revocation the status
+  file outlives the enrollment, so that `status` keeps saying when and why, until
+  the next `enroll` or `unenroll`. The owner gets a notification with fixed text,
+  as when another runner takes over. `unenroll` leaves a short-lived note first
+  (`config/control-plane-unenrolling.json`), so a runner that hears of the
+  revocation before it does not report it as news.
 
 The control plane gets the text in events: Claude's progress lines, questions
 and results. Conversations and traces stay on the Mac.

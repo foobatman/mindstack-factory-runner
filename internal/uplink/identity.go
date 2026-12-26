@@ -70,9 +70,6 @@ const (
 		"Stop the other one and restart this one, or run factory runner unenroll, then enroll"
 )
 
-// clockProblem is what a refusal for clock_skew comes down to.
-const clockProblem = "this Mac's clock is wrong: turn on \"Set time and date automatically\" in System Settings"
-
 // Problem says why this Mac will not connect although it is enrolled, or
 // nothing.
 func Problem(dir config.Dir, id *Identity) string {
@@ -101,14 +98,51 @@ func Load(dir config.Dir) (*Identity, error) {
 	return &id, nil
 }
 
-// Remove forgets the control plane and deletes the device key.
+// Remove forgets the control plane, deletes the device key and clears what
+// "status" says about an earlier disconnection.
 func Remove(dir config.Dir) error {
-	for _, p := range []string{identityPath(dir), statePath(dir), dir.Path("secrets", keyName)} {
+	if err := forget(dir); err != nil {
+		return err
+	}
+	return remove(statusPath(dir), unenrollingPath(dir))
+}
+
+// forget ends the enrollment but keeps what "status" says about it.
+func forget(dir config.Dir) error {
+	return remove(identityPath(dir), statePath(dir), dir.Path("secrets", keyName))
+}
+
+// remove deletes files that may be missing.
+func remove(paths ...string) error {
+	for _, p := range paths {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
 	return nil
+}
+
+// unenrollNote says that the owner is disconnecting this Mac. A running runner
+// may hear that it was revoked before unenroll has its answer, and must not
+// report that as news.
+type unenrollNote struct {
+	RunnerID string    `json:"runner_id"`
+	At       time.Time `json:"at"`
+}
+
+func unenrollingPath(dir config.Dir) string {
+	return dir.Path("config", "control-plane-unenrolling.json")
+}
+
+// unenrolling reports whether the owner is disconnecting this enrollment now. A
+// note that an interrupted unenroll left behind soon stops counting.
+func unenrolling(dir config.Dir, runnerID string) bool {
+	var n unenrollNote
+	if config.ReadJSON(unenrollingPath(dir), &n) != nil {
+		return false
+	}
+	age := time.Since(n.At)
+	return n.RunnerID == runnerID && age > -time.Minute && age < time.Minute
 }
 
 // CheckURL accepts an https address, or plain http to this computer only, so
@@ -215,11 +249,11 @@ func Enroll(ctx context.Context, dir config.Dir, address, code, version string) 
 	var out protocol.EnrollResponse
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := post(ctx, httpClient(), base, "", key, protocol.PathEnroll, in, &out); err != nil {
+	if clock, err := post(ctx, httpClient(), base, "", key, protocol.PathEnroll, in, &out); err != nil {
 		if c := refusal(err); c == protocol.CodeBadCode || c == protocol.CodeRevoked {
 			err = errors.Join(err, discardPending(dir))
 		} else if c == protocol.CodeClockSkew {
-			err = fmt.Errorf("%s: %w", clockProblem, err)
+			err = fmt.Errorf("%s: %w", clockRefusal(clock), err)
 		} else if c == "" {
 			err = fmt.Errorf("%w (the reply may only have been lost: run the same command again)", err)
 		}
@@ -239,6 +273,9 @@ func Enroll(ctx context.Context, dir config.Dir, address, code, version string) 
 	if err := dir.SetSecret(keyName, base64.StdEncoding.EncodeToString(der)); err != nil {
 		return nil, err
 	}
+	if err := remove(statusPath(dir)); err != nil { // it is about an earlier enrollment
+		return nil, err
+	}
 	if err := config.WriteJSON(identityPath(dir), id); err != nil {
 		return nil, err
 	}
@@ -253,10 +290,16 @@ func Revoke(ctx context.Context, dir config.Dir, id *Identity) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	// Without the note the owner may be told what they know. That is no reason
+	// not to disconnect.
+	config.WriteJSON(unenrollingPath(dir), unenrollNote{RunnerID: id.RunnerID, At: time.Now()})
+	called, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var out struct{}
-	err = post(ctx, httpClient(), id.URL, id.RunnerID, key, protocol.PathUnenroll, struct{}{}, &out)
+	_, err = post(called, httpClient(), id.URL, id.RunnerID, key, protocol.PathUnenroll, struct{}{}, &out)
+	if ctx.Err() != nil { // the owner changed their mind
+		return errors.Join(err, remove(unenrollingPath(dir)))
+	}
 	if refusal(err) == protocol.CodeRevoked {
 		return nil
 	}
@@ -310,45 +353,55 @@ func oneLine(s string, n int) string {
 	return strings.TrimSpace(strings.ToValidUTF8(s, ""))
 }
 
-// post sends one signed request and decodes the reply.
-func post(ctx context.Context, c *http.Client, base, runnerID string, key *ecdsa.PrivateKey, path string, in, out any) error {
+// post sends one signed request and decodes the reply. The Clock is nil if the
+// control plane did not answer or its reply does not tell.
+func post(ctx context.Context, c *http.Client, base, runnerID string, key *ecdsa.PrivateKey, path string, in, out any) (*Clock, error) {
 	body, err := json.Marshal(in)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if err := protocol.SignRequest(req, body, runnerID, key, time.Now()); err != nil {
-		return err
+		return nil, err
 	}
 	return do(c, req, out)
 }
 
 // do sends a request and decodes a capped JSON reply.
-func do(c *http.Client, req *http.Request, out any) error {
+func do(c *http.Client, req *http.Request, out any) (*Clock, error) {
+	start := time.Now()
 	res, err := c.Do(req)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	received := time.Now()
+	var clock *Clock
+	if ahead, ok := clockAhead(res.Header.Get("Date"), received, received.Round(0).Sub(start.Round(0)), received.Sub(start)); ok {
+		clock = &Clock{Ahead: int(ahead / time.Second), At: received}
 	}
 	defer res.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(res.Body, protocol.MaxBodyBytes+1))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if res.StatusCode != http.StatusOK {
 		var refused protocol.Error
 		if json.Unmarshal(b, &refused) == nil && refused.Code != "" {
 			refused.Code = protocol.ErrorCode(oneLine(string(refused.Code), 40))
 			refused.Message = oneLine(refused.Message, 300)
-			return &statusError{status: res.StatusCode, refused: &refused}
+			return clock, &statusError{status: res.StatusCode, refused: &refused}
 		}
-		return &statusError{status: res.StatusCode, text: oneLine(string(b), 200)}
+		return nil, &statusError{status: res.StatusCode, text: oneLine(string(b), 200)}
 	}
 	if len(b) > protocol.MaxBodyBytes {
-		return errors.New("control plane reply is too large")
+		return nil, errors.New("control plane reply is too large")
 	}
-	return json.Unmarshal(b, out)
+	if err := json.Unmarshal(b, out); err != nil {
+		return nil, err
+	}
+	return clock, nil
 }

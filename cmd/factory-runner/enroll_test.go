@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/internal/runner"
@@ -261,7 +262,7 @@ func copyFromAnotherMac(t *testing.T, dir config.Dir) {
 func TestStatusShowsWhyItDoesNotConnect(t *testing.T) {
 	dir, cp := freshMac(t)
 	line := func() string {
-		s, err := connection(dir)
+		s, err := connection(dir, false, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -315,5 +316,46 @@ func TestEndOfInputSuggestsYes(t *testing.T) {
 	c, _ = typing("n\n")
 	if err := enroll(context.Background(), dir, []string{"-url", cp.url, "CODE"}, c); err == nil || strings.Contains(err.Error(), "-yes") {
 		t.Errorf("after a no: %v", err)
+	}
+}
+
+func TestStatusAfterTheControlPlaneDisconnects(t *testing.T) {
+	dir, cp := freshMac(t)
+	record := map[string]any{"runner_id": "r1", "disconnected": map[string]any{"url": cp.url, "at": time.Now()}}
+	if err := config.WriteJSON(dir.Path("config", "control-plane-status.json"), record); err != nil {
+		t.Fatal(err)
+	}
+	line := func() string {
+		s, err := connection(dir, true, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	got := line()
+	has(t, got, "control plane: ", cp.url, "disconnected this Mac", "factory runner enroll")
+	if !strings.HasSuffix(got, "\n") || strings.Count(got, "\n") != 1 {
+		t.Errorf("%q", got)
+	}
+	c, out := typing("")
+	if err := unenroll(context.Background(), dir, nil, c); err != nil {
+		t.Fatal(err)
+	}
+	has(t, out.String(), "already disconnected")
+	if got := line(); got != "" {
+		t.Errorf("still says %q", got)
+	}
+}
+
+func TestAlertsHaveFixedText(t *testing.T) {
+	for _, a := range []uplink.Alert{uplink.AlertRevoked, uplink.AlertDuplicate} {
+		text := alertText(a)
+		has(t, text, "factory runner status")
+		if strings.ContainsAny(text, "\"\\\n") {
+			t.Errorf("not safe in a script: %q", text)
+		}
+	}
+	if alertText(uplink.AlertRevoked) == alertText(uplink.AlertDuplicate) || alertText("other") != "" {
+		t.Error("alerts are not told apart")
 	}
 }

@@ -209,6 +209,7 @@ func serve(ctx context.Context, dir config.Dir, wait bool) error {
 		return err
 	}
 	defer lock.Close()
+	uplink.Starting(dir)
 	if err := os.WriteFile(dir.Path("logs", "runner.version"), []byte(version+"\n"), 0o600); err != nil {
 		return err
 	}
@@ -220,7 +221,7 @@ func serve(ctx context.Context, dir config.Dir, wait bool) error {
 	linked := make(chan struct{})
 	go func() {
 		defer close(linked)
-		uplink.Run(ctx, uplink.Options{Dir: dir, Tasks: mgr, Log: log, Version: version, SignedIn: func() bool {
+		uplink.Run(ctx, uplink.Options{Dir: dir, Tasks: mgr, Log: log, Version: version, Alert: notifyAlert(log), SignedIn: func() bool {
 			token, err := dir.Secret(runner.ClaudeToken)
 			return err == nil && token != ""
 		}})
