@@ -9,17 +9,18 @@ apt-get install -y --no-install-recommends ca-certificates curl gnupg xz-utils \
   git gh jq ripgrep unzip build-essential python3 python3-venv python3-pip \
   postgresql redis-server bubblewrap socat procps iproute2 dnsutils
 
-# Node 22 from the official distribution, checked against its checksum file.
+# Node 22 from the official distribution. Its hashes are kept here, because a
+# checksum file from the same server would change along with a tampered download.
 NODE_VERSION=22.22.0
 case "$(uname -m)" in
-  aarch64) NODE_ARCH=arm64 ;;
-  x86_64) NODE_ARCH=x64 ;;
+  aarch64) NODE_ARCH=arm64 NODE_SHA256=1bf1eb9ee63ffc4e5d324c0b9b62cf4a289f44332dfef9607cea1a0d9596ba6f ;;
+  x86_64) NODE_ARCH=x64 NODE_SHA256=9aa8e9d2298ab68c600bd6fb86a6c13bce11a4eca1ba9b39d79fa021755d7c37 ;;
   *) echo "unsupported processor" >&2; exit 1 ;;
 esac
 cd /tmp
 F="node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz"
 curl -fsSLO --retry 5 --retry-all-errors "https://nodejs.org/dist/v${NODE_VERSION}/${F}"
-curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" | grep " ${F}\$" | sha256sum -c -
+echo "${NODE_SHA256}  ${F}" | sha256sum -c -
 tar -xJf "$F" -C /usr/local --strip-components=1
 rm "$F"
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -31,7 +32,11 @@ func Setup(ctx context.Context, dir config.Dir) (*Provider, error) {
 	if err := os.Setenv("MSB_HOME", dir.Path("vms")); err != nil {
 		return nil, err
 	}
-	if _, err := m.EnsureRuntime(ctx, m.RuntimeConfig{}, m.InstallOptions{}); err != nil {
+	opts, err := runtimeOptions(runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := m.EnsureRuntime(ctx, m.RuntimeConfig{}, opts); err != nil {
 		return nil, fmt.Errorf("install microsandbox runtime: %w", err)
 	}
 	return &Provider{}, nil
