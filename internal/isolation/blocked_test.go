@@ -33,3 +33,31 @@ func TestBlocked(t *testing.T) {
 		}
 	}
 }
+
+// The fake dig prints the part of a real reply that names its status.
+const fakeDig = `dig() { printf '%s\n' "$REPLY_TEXT"; return "$RC"; }
+`
+
+func TestUnresolved(t *testing.T) {
+	header := func(status string) string {
+		return ";; Got answer:\n;; ->>HEADER<<- opcode: QUERY, status: " + status + ", id: 4242\n;; flags: qr rd ra; QUERY: 1, ANSWER: 0"
+	}
+	for _, c := range []struct {
+		name, reply, rc string
+		refused         bool
+	}{
+		{"filter's refusal", header("NXDOMAIN"), "0", true},
+		{"name resolves", header("NOERROR") + "\nexample.com. 300 IN A 192.0.2.1", "0", false},
+		{"name exists without this record", header("NOERROR"), "0", false},
+		{"upstream server fails", header("SERVFAIL"), "0", false},
+		{"no answer", ";; no servers could be reached", "9", false},
+		{"dig is missing", "dig: command not found", "127", false},
+	} {
+		cmd := exec.Command("bash", "-c", fakeDig+blockedFunc+"unresolved example.com")
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "REPLY_TEXT=" + c.reply, "RC=" + c.rc}
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != c.refused {
+			t.Errorf("%s: refused = %v, want %v\n%s", c.name, err == nil, c.refused, out)
+		}
+	}
+}
