@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -97,8 +98,15 @@ func New(ctx context.Context, o Options) (*Manager, error) {
 	return m, nil
 }
 
-// Handle applies one command. The caller has already authenticated it.
-func (m *Manager) Handle(c *protocol.Command) error {
+// Handle applies one command from this Mac. The caller has already
+// authenticated it.
+func (m *Manager) Handle(c *protocol.Command) error { return m.handle(c, false) }
+
+// HandleRemote applies one command from the control plane, which the caller has
+// verified. It cannot touch a task that was started on this Mac.
+func (m *Manager) HandleRemote(c *protocol.Command) error { return m.handle(c, true) }
+
+func (m *Manager) handle(c *protocol.Command, remote bool) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
@@ -106,13 +114,41 @@ func (m *Manager) Handle(c *protocol.Command) error {
 	defer m.mu.Unlock()
 	defer m.scheduleLocked()
 
+	if t := m.tasks[c.TaskID]; t != nil {
+		if remote && !t.Remote {
+			return fmt.Errorf("task %q was started on this Mac", t.ID)
+		}
+		if c.ID != "" && slices.Contains(t.Applied, c.ID) {
+			return nil
+		}
+		if remote && c.Lease != "" {
+			t.Lease, t.Claim = c.Lease, c.Attempt
+		}
+	}
+	if err := m.applyLocked(c, remote); err != nil {
+		return err
+	}
+	if t := m.tasks[c.TaskID]; t != nil && c.ID != "" {
+		t.Applied = append(t.Applied, c.ID)
+		if n := len(t.Applied); n > keptCommands {
+			t.Applied = t.Applied[n-keptCommands:]
+		}
+		return m.saveLocked(t)
+	}
+	return nil
+}
+
+// keptCommands is how many command IDs a task remembers.
+const keptCommands = 20
+
+func (m *Manager) applyLocked(c *protocol.Command, remote bool) error {
 	if c.Type == protocol.Drain {
 		m.draining = true
 		return nil
 	}
 	t := m.tasks[c.TaskID]
 	if c.Type == protocol.Start {
-		return m.startLocked(c, t)
+		return m.startLocked(c, t, remote)
 	}
 	if t == nil {
 		return fmt.Errorf("no task %q", c.TaskID)
@@ -169,7 +205,7 @@ func (m *Manager) Handle(c *protocol.Command) error {
 
 // startLocked creates and queues a task after checking it against this Mac's
 // own rules. The caller holds m.mu.
-func (m *Manager) startLocked(c *protocol.Command, existing *Task) error {
+func (m *Manager) startLocked(c *protocol.Command, existing *Task, remote bool) error {
 	cfg, err := m.Dir.Load()
 	if err != nil {
 		return err
@@ -196,6 +232,9 @@ func (m *Manager) startLocked(c *protocol.Command, existing *Task) error {
 	}
 	t := &Task{ID: c.TaskID, Repo: c.Repo, Branch: c.Branch, Profile: c.Profile, Created: time.Now(),
 		Pending: []Input{{Text: c.Prompt, Context: c.Context}}}
+	if remote {
+		t.Remote, t.Lease, t.Claim = true, c.Lease, c.Attempt
+	}
 	if c.GitHubToken != "" {
 		m.githubToken[t.ID] = c.GitHubToken
 	}

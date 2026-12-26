@@ -1,5 +1,6 @@
-// Command factory is the runner: it runs Claude Code in disposable microVMs on
-// this Mac. Until the control plane exists, tasks come from these commands.
+// Command factory-runner is the runner: it runs Claude Code in disposable
+// microVMs on this Mac. Tasks come from these commands, or from a control plane
+// the Mac is enrolled with.
 package main
 
 import (
@@ -27,6 +28,7 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/internal/runner"
 	"github.com/foobatman/mindstack-factory-runner/internal/sandbox/msb"
+	"github.com/foobatman/mindstack-factory-runner/internal/uplink"
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
@@ -41,6 +43,8 @@ Set up, once:
   factory runner login                    sign in to Claude
   factory runner repo add <owner/name>    approve a repository
   factory runner github-token             save a token for private repos and pull requests
+  factory runner enroll [-url URL] <code> connect this Mac to a control plane
+  factory runner unenroll                 disconnect it
   factory runner verify                   check the isolation
   factory runner doctor                   check this Mac
   factory runner version                  print the version
@@ -104,6 +108,10 @@ func dispatch(ctx context.Context, args []string) error {
 		return task(ctx, dir, rest)
 	case "repo":
 		return repo(dir, rest)
+	case "enroll":
+		return enroll(ctx, dir, rest)
+	case "unenroll":
+		return uplink.Remove(dir)
 	case "github-token":
 		return saveSecret(dir, runner.GitHubToken, "Paste a fine-grained GitHub token limited to the repo (Contents and Pull requests: read and write)")
 	case "logout":
@@ -179,8 +187,8 @@ func saveSecret(dir config.Dir, name, prompt string) error {
 	return dir.SetSecret(name, s)
 }
 
-// serve runs the task manager and reads commands from the spool folder. It
-// opens no port.
+// serve runs the task manager, reads commands from the spool folder and, when
+// enrolled, syncs with the control plane. It opens no port.
 func serve(ctx context.Context, dir config.Dir, wait bool) error {
 	logFile, err := openLog(dir.Path("logs", "runner.log"), maxLog)
 	if err != nil {
@@ -209,6 +217,14 @@ func serve(ctx context.Context, dir config.Dir, wait bool) error {
 		return err
 	}
 	log.Info("runner ready")
+	linked := make(chan struct{})
+	go func() {
+		defer close(linked)
+		uplink.Run(ctx, uplink.Options{Dir: dir, Tasks: mgr, Log: log, Version: version, SignedIn: func() bool {
+			token, err := dir.Secret(runner.ClaudeToken)
+			return err == nil && token != ""
+		}})
+	}()
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -217,6 +233,7 @@ func serve(ctx context.Context, dir config.Dir, wait bool) error {
 		select {
 		case <-ctx.Done():
 			log.Info("shutting down microVMs")
+			<-linked
 			mgr.Wait()
 			return nil
 		case <-tick.C:
@@ -230,7 +247,7 @@ type reply struct {
 }
 
 // readSpool handles waiting command files in order and writes a reply for each.
-// It stands in for the control plane's sync call.
+// The control plane's commands arrive through the uplink package instead.
 func readSpool(dir config.Dir, mgr *runner.Manager, log *slog.Logger) {
 	entries, err := os.ReadDir(dir.Path("spool")) // sorted by name, so by time
 	if err != nil {

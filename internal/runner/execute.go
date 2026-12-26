@@ -435,11 +435,14 @@ func (m *Manager) failLocked(t *Task, why string) {
 	m.saveLocked(t)
 }
 
-// emitLocked appends to the task's event log, which stands in for the control
-// plane until it exists.
+// emitLocked appends to the task's event log. For a task from the control plane
+// the log is also the outbox: see Unsent.
 func (m *Manager) emitLocked(t *Task, e protocol.Event) {
 	t.Events++
 	e.N, e.Time, e.TaskID, e.Attempt = t.Events, time.Now().UTC(), t.ID, t.Attempt
+	if t.Remote {
+		e.Attempt = t.Claim
+	}
 	if len(e.Text) > maxEventText {
 		e.Text = e.Text[:maxEventText] + "…"
 	}

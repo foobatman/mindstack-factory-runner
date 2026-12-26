@@ -23,6 +23,7 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/internal/runner"
 	"github.com/foobatman/mindstack-factory-runner/internal/sandbox/msb"
+	"github.com/foobatman/mindstack-factory-runner/internal/uplink"
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
@@ -300,6 +301,12 @@ func status(ctx context.Context, dir config.Dir) error {
 		fmt.Printf("setup: missing %s: run factory runner setup\n", strings.Join(todo, ", "))
 	} else {
 		fmt.Println("setup: complete")
+	}
+	switch id, err := uplink.Load(dir); {
+	case err != nil:
+		return err
+	case id != nil:
+		fmt.Printf("control plane: %s as %s (%s)\n", id.URL, plain(id.Owner), plain(id.RunnerID))
 	}
 	fmt.Println("tasks:")
 	return task(ctx, dir, []string{"list"})

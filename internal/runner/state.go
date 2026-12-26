@@ -51,8 +51,19 @@ type Task struct {
 	Note      string    `json:"note,omitempty"`
 	CostUSD   float64   `json:"cost_usd,omitempty"`
 	Events    int       `json:"events"`
-	Created   time.Time `json:"created"`
-	Queued    time.Time `json:"queued"`
+	// Remote marks a task the control plane sent. Only those are reported to
+	// it, and only those can it act on.
+	Remote bool `json:"remote,omitempty"`
+	// Lease and Claim are the control plane's lease and attempt number. Claim
+	// is not Attempt: that one counts turns on this Mac.
+	Lease string `json:"lease,omitempty"`
+	Claim int    `json:"claim,omitempty"`
+	Sent  int    `json:"sent,omitempty"` // events the control plane has saved
+	// Applied holds recent command IDs, so a command delivered twice is
+	// applied once.
+	Applied []string  `json:"applied,omitempty"`
+	Created time.Time `json:"created"`
+	Queued  time.Time `json:"queued"`
 }
 
 // priority orders the queue: answers, then follow-ups, then new work.
