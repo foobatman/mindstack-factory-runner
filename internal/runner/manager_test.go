@@ -27,6 +27,32 @@ type fake struct {
 	stdins  []string
 	files   map[string]string
 	claude  func(f *fake, e sandbox.ExecSpec) (int, error)
+	// deferred is whether the conversation holds a paused question. Like the
+	// real program, the fake resumes without a prompt only then.
+	deferred bool
+}
+
+// noMarker is what Claude Code 2.1.358 prints.
+const noMarker = "Error: No deferred tool marker found in the resumed session. Either the session was not deferred, " +
+	"the marker is stale (tool already ran), it exceeds the tail-scan window, or the conversation was copied in from elsewhere. " +
+	"Provide a prompt to continue the conversation.\n"
+
+// transcript notes what the output does to the paused question.
+type transcript struct {
+	f *fake
+	w io.Writer
+}
+
+func (s transcript) Write(p []byte) (int, error) {
+	s.f.mu.Lock()
+	switch out := string(p); {
+	case strings.Contains(out, `"tool_deferred"`):
+		s.f.deferred = true
+	case strings.Contains(out, `"type":"tool_result"`), strings.Contains(out, `"subtype":"success"`):
+		s.f.deferred = false
+	}
+	s.f.mu.Unlock()
+	return s.w.Write(p)
 }
 
 func (f *fake) Create(context.Context, sandbox.Spec) (sandbox.VM, error) {
@@ -43,7 +69,13 @@ func (f *fake) Exec(ctx context.Context, e sandbox.ExecSpec) (int, error) {
 	}
 	f.mu.Lock()
 	f.stdins = append(f.stdins, string(e.Stdin))
+	refused := len(e.Stdin) == 0 && !f.deferred
 	f.mu.Unlock()
+	if refused {
+		io.WriteString(e.Stderr, noMarker)
+		return 1, nil
+	}
+	e.Stdout = transcript{f, e.Stdout}
 	return f.claude(f, e)
 }
 func (f *fake) ReadFile(context.Context, string, int64) ([]byte, error) { return nil, os.ErrNotExist }
@@ -90,6 +122,7 @@ func setup(t *testing.T, f *fake, hold time.Duration) *Manager {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cancel(); m.Wait() })
+	m.Renew(time.Now(), time.Hour) // as if just synced
 	return m
 }
 
@@ -169,7 +202,7 @@ func asksOnce(f *fake, e sandbox.ExecSpec) (int, error) {
 }
 
 func answer(a string) *protocol.Command {
-	return &protocol.Command{Type: protocol.Answer, TaskID: "t1", QuestionID: "toolu_1", Answers: map[string]string{"Which?": a}}
+	return &protocol.Command{Type: protocol.Answer, TaskID: "t1", QuestionID: "toolu_1", Answers: map[string][]string{"1": {a}}}
 }
 
 // Both a quick answer (same microVM) and a late one (new microVM) resume.

@@ -5,7 +5,8 @@ The main guide for coding sessions in this repository.
 This is the Mindstack factory runner, written in Go. It runs Claude Code on a
 developer's Mac inside disposable microVMs
 ([microsandbox](https://github.com/superradcompany/microsandbox)). The control
-plane, Slack and Linear are not built yet.
+plane is a separate repository that imports `protocol/`; Slack and Linear are not
+built yet.
 
 Read [docs/architecture.md](docs/architecture.md) before changing how tasks run,
 and [docs/tasks.md](docs/tasks.md) for what is done and what comes next.
@@ -125,6 +126,7 @@ decision: run it only when asked, never for a commit or a pull request.
 | `protocol/` | Messages shared with the control plane, signing and replay checks |
 | `cmd/factory-runner/` | The command line: setup, the runner process, task commands |
 | `internal/runner/` | Task states, queue, slots, turns, traces |
+| `internal/uplink/` | The link to the control plane: enrollment, sync and events |
 | `internal/claude/` | How Claude Code is launched and its output read |
 | `internal/sandbox/` | The microVM interface and network allowlist; `msb/` is the only code that imports microsandbox |
 | `internal/image/` | Files baked into the guest image |

@@ -301,6 +301,11 @@ func status(ctx context.Context, dir config.Dir) error {
 	} else {
 		fmt.Println("setup: complete")
 	}
+	link, err := connection(dir)
+	if err != nil {
+		return err
+	}
+	fmt.Print(link)
 	fmt.Println("tasks:")
 	return task(ctx, dir, []string{"list"})
 }

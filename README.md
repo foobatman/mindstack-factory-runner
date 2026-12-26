@@ -2,8 +2,8 @@
 
 Runs Claude Code on your own Mac inside disposable Linux microVMs
 ([microsandbox](https://github.com/superradcompany/microsandbox) 0.8.7). This is
-the runner and microVM from the V1 spec. The control plane, Slack and Linear are
-not built yet, so you drive it from the terminal. The task breakdown is in
+the runner and microVM from the V1 spec. You drive it from the terminal, or enroll
+it with a control plane. Slack and Linear are not built yet. The task breakdown is in
 [docs/tasks.md](docs/tasks.md).
 
 > **Status:** microVMs build and boot, and `factory runner verify` passes all 19 checks
@@ -78,7 +78,7 @@ with Homebrew. Then:
 ```sh
 ./factory runner task start -profile node you/repo "Fix the date bug on the invoice page"
 ./factory runner task watch t-1a2b3c
-./factory runner task answer t-1a2b3c              # when Claude asks something
+./factory runner task answer t-1a2b3c              # when Claude asks something; 1,3 picks two options, if it allows several
 ./factory runner task send t-1a2b3c "Also add a test"
 ./factory runner task stop t-1a2b3c
 ./factory runner status
@@ -87,6 +87,45 @@ with Homebrew. Then:
 
 Everything is kept in `~/.mindstack-factory`. Each task's conversation and events
 are under `traces/<task id>/`. They contain your code, so keep FileVault on.
+
+## Connect to a control plane
+
+The control plane (a separate repository) keeps the tasks and the queue and hands
+them to your runner. Get a one-time code from it, then:
+
+```sh
+./factory runner repo add you/repo
+./factory runner enroll XXXX-XXXX-XXXX-XXXX                      # a control plane on this Mac
+./factory runner enroll -url https://factory.example.com XXXX-XXXX-XXXX-XXXX
+./factory runner start
+```
+
+`enroll` shows the address and your approved repositories and asks before it sends
+anything; `-yes` skips the question, which a script needs. Then it prints a
+fingerprint of the key that signs commands, which you can compare with the
+operator's. If the reply is lost, run the same command again.
+
+The runner makes every connection, so no port is opened on your Mac. It accepts
+only signed commands, and only for repositories you approved. The control plane
+receives each task's events: progress, questions and results. Tasks you start
+with `factory runner task start` stay on your Mac.
+
+- **Disconnecting.** `factory runner unenroll` names the tasks it will stop, asks,
+  tells the control plane to revoke this Mac, and forgets it. If the control
+  plane cannot be reached, the Mac is disconnected all the same, and the operator
+  has to revoke the runner ID it prints.
+- **Losing the connection.** After about 90 seconds without contact, tasks from
+  the control plane pause; they go on when it is back. Your own tasks are not
+  affected.
+- **A new Mac.** Do not carry the enrollment over by copying
+  `~/.mindstack-factory`: the copy will not connect, and `factory runner status`
+  says so. Run `factory runner unenroll` on the copy, which leaves the first Mac
+  connected, then `enroll`. Enrolling the new Mac replaces the old one if both
+  belong to the same person: the old one is disconnected and its tasks from the
+  control plane stop.
+- **The clock.** Keep it set automatically: the control plane refuses requests
+  from a Mac whose clock is wrong, and the runner will not apply a command that
+  looks expired.
 
 ## What the microVM can reach
 

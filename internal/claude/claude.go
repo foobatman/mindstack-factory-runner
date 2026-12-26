@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -112,6 +113,27 @@ func Prompt(text string, context []protocol.Quote) string {
 	return b.String()
 }
 
+// ContinuePrompt resumes a turn that was cut short after Claude had taken the
+// owner's answer. It repeats the answer: if the interruption came while the
+// question tool was still running, Claude Code records that the user refused it.
+// Claude may also have begun to ask something else, which nobody has seen, so
+// the prompt says which questions the answers are for.
+func ContinuePrompt(answers map[string]string) string {
+	j, _ := json.MarshalIndent(answers, "", " ")
+	return "You were interrupted. Continue where you left off.\n\n" +
+		"Earlier you asked me the questions listed here, and I answered them. My answers, as JSON:\n" + string(j) + "\n\n" +
+		"These answers belong only to the questions listed. If one of those looks refused or unanswered, that is only " +
+		"because of the interruption: use the answer above. But any other or later question that looks refused, " +
+		"unanswered or stopped has NOT been answered. Do not guess its answer or take one from the list: if it still " +
+		"matters, ask it again with AskUserQuestion."
+}
+
+// AnswerTaken reports whether Claude Code refused to resume without a prompt
+// because no question is paused any more. The words are those of 2.1.358.
+func AnswerTaken(stderr string) bool {
+	return strings.Contains(stderr, "No deferred tool marker found")
+}
+
 // Outcome classifies how a turn ended.
 type Outcome string
 
@@ -135,6 +157,9 @@ type Turn struct {
 	CostUSD        float64 // total for the whole conversation
 	Denials        int
 	LimitReset     time.Time
+	// PastAnswer is set once Claude has done anything: a tool has returned, or
+	// it has replied. A turn that carries an answer has then used it up.
+	PastAnswer bool
 }
 
 // line is the part of a stream-json event the runner reads.
@@ -144,20 +169,29 @@ type line struct {
 	SessionID      string `json:"session_id"`
 	PermissionMode string `json:"permissionMode"`
 	Message        *struct {
+		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
-	Result            string  `json:"result"`
-	IsError           bool    `json:"is_error"`
-	StopReason        string  `json:"stop_reason"`
-	TotalCostUSD      float64 `json:"total_cost_usd"`
-	PermissionDenials []any   `json:"permission_denials"`
-	Deferred          *struct {
-		ID    string `json:"id"`
-		Name  string `json:"name"`
-		Input struct {
-			Questions []protocol.Question `json:"questions"`
-		} `json:"input"`
-	} `json:"deferred_tool_use"`
+	Result            string    `json:"result"`
+	IsError           bool      `json:"is_error"`
+	StopReason        string    `json:"stop_reason"`
+	TotalCostUSD      float64   `json:"total_cost_usd"`
+	PermissionDenials []any     `json:"permission_denials"`
+	Deferred          *deferred `json:"deferred_tool_use"`
+}
+
+// deferred is a paused tool call, in the AskUserQuestion tool's own format.
+type deferred struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Input struct {
+		Questions []struct {
+			Question    string            `json:"question"`
+			Header      string            `json:"header"`
+			Options     []protocol.Option `json:"options"`
+			MultiSelect bool              `json:"multiSelect"`
+		} `json:"questions"`
+	} `json:"input"`
 }
 
 var (
@@ -182,7 +216,7 @@ func (t *Turn) Parse(raw []byte) (progress string) {
 		if l.Subtype == "init" {
 			t.PermissionMode = l.PermissionMode
 		}
-	case "assistant":
+	case "user", "assistant":
 		if l.Message == nil {
 			return ""
 		}
@@ -190,6 +224,14 @@ func (t *Turn) Parse(raw []byte) (progress string) {
 		if json.Unmarshal(l.Message.Content, &blocks) != nil {
 			return ""
 		}
+		if l.Type == "user" { // Claude Code sends tool results as the user
+			for _, b := range blocks {
+				t.PastAnswer = t.PastAnswer || b.Type == "tool_result"
+			}
+			return ""
+		}
+		// "<synthetic>" marks Claude Code's own words, such as a sign-in error.
+		t.PastAnswer = t.PastAnswer || l.Message.Model != "<synthetic>"
 		var parts []string
 		for _, b := range blocks {
 			switch b.Type {
@@ -212,12 +254,12 @@ func (t *Turn) result(l line) {
 	switch {
 	case l.StopReason == "tool_deferred":
 		d := l.Deferred
-		if d == nil || d.Name != "AskUserQuestion" || !toolIDRe.MatchString(d.ID) || !validQuestions(d.Input.Questions) {
+		if d == nil || d.Name != "AskUserQuestion" || !toolIDRe.MatchString(d.ID) || !validQuestions(d.questions()) {
 			t.Outcome = Failed
 			t.Text = "Claude paused in a way the runner does not support"
 			return
 		}
-		t.Outcome, t.QuestionID, t.Questions = Asked, d.ID, d.Input.Questions
+		t.Outcome, t.QuestionID, t.Questions = Asked, d.ID, d.questions()
 	case l.IsError && limitRe.MatchString(l.Result):
 		t.Outcome = UsageLimit
 		if m := epochRe.FindStringSubmatch(l.Result); m != nil {
@@ -236,13 +278,42 @@ func (t *Turn) result(l line) {
 	}
 }
 
+// questions converts the tool's input. It gives each question an ID, because
+// Claude may ask two with the same text.
+func (d *deferred) questions() []protocol.Question {
+	var out []protocol.Question
+	for i, q := range d.Input.Questions {
+		out = append(out, protocol.Question{ID: strconv.Itoa(i + 1), Question: q.Question, Header: q.Header,
+			Options: q.Options, MultiSelect: q.MultiSelect})
+	}
+	return out
+}
+
+// Answers turns answers keyed by question ID into what the AskUserQuestion tool
+// takes: one string for each question text. Questions with the same text share
+// one, so their answers are joined.
+func Answers(questions []protocol.Question, answers map[string][]string) map[string]string {
+	byText := map[string][]string{}
+	for _, q := range questions {
+		a := strings.Join(answers[q.ID], ", ")
+		if !slices.Contains(byText[q.Question], a) {
+			byText[q.Question] = append(byText[q.Question], a)
+		}
+	}
+	out := map[string]string{}
+	for text, a := range byText {
+		out[text] = strings.Join(a, "; ")
+	}
+	return out
+}
+
 // validQuestions bounds what a question from the guest may look like.
 func validQuestions(q []protocol.Question) bool {
-	if len(q) == 0 || len(q) > 4 {
+	if len(q) == 0 || len(q) > protocol.MaxQuestions {
 		return false
 	}
 	for _, x := range q {
-		if x.Question == "" || len(x.Question) > 2000 || len(x.Options) > 4 {
+		if x.Question == "" || len(x.Question) > 2000 || len(x.Options) > protocol.MaxOptions {
 			return false
 		}
 	}

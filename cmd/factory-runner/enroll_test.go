@@ -1,0 +1,319 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/foobatman/mindstack-factory-runner/internal/config"
+	"github.com/foobatman/mindstack-factory-runner/internal/runner"
+	"github.com/foobatman/mindstack-factory-runner/internal/uplink"
+	"github.com/foobatman/mindstack-factory-runner/protocol"
+)
+
+// controlPlane answers enroll and unenroll and counts what it was asked.
+type controlPlane struct {
+	url     string
+	control []byte
+
+	mu     sync.Mutex
+	calls  []string
+	broken bool
+}
+
+func (c *controlPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.calls = append(c.calls, r.URL.Path)
+	if c.broken {
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+		return
+	}
+	if r.URL.Path == protocol.PathEnroll {
+		json.NewEncoder(w).Encode(protocol.EnrollResponse{RunnerID: "r1", Owner: "Dana", ControlKey: c.control, Replaced: "old-mac"})
+		return
+	}
+	w.Write([]byte("{}"))
+}
+
+func (c *controlPlane) called() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.Join(c.calls, " ")
+}
+
+func freshMac(t *testing.T) (config.Dir, *controlPlane) {
+	t.Helper()
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	control, err := protocol.MarshalPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := &controlPlane{control: control}
+	web := httptest.NewServer(cp)
+	t.Cleanup(web.Close)
+	cp.url = web.URL
+	t.Setenv("FACTORY_HOME", t.TempDir())
+	dir, err := config.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.Save(config.Config{Repos: []string{"o/one", "o/two"}}); err != nil {
+		t.Fatal(err)
+	}
+	return dir, cp
+}
+
+// typing is a terminal at which the given text is typed.
+func typing(text string) (console, *bytes.Buffer) {
+	var out bytes.Buffer
+	return console{in: strings.NewReader(text), out: &out, terminal: true}, &out
+}
+
+func isEnrolled(t *testing.T, dir config.Dir) bool {
+	t.Helper()
+	id, err := uplink.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id != nil
+}
+
+func has(t *testing.T, text string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(text, w) {
+			t.Errorf("%q is not in:\n%s", w, text)
+		}
+	}
+}
+
+func TestEnrollConfirmsFirst(t *testing.T) {
+	for _, typed := range []string{"n\n", "\n", "", "yep\n"} {
+		dir, cp := freshMac(t)
+		c, out := typing(typed)
+		if err := enroll(context.Background(), dir, []string{"-url", cp.url, "CODE"}, c); err == nil {
+			t.Errorf("%q: no error", typed)
+		}
+		if cp.called() != "" || isEnrolled(t, dir) {
+			t.Errorf("%q: enrolled anyway", typed)
+		}
+		has(t, out.String(), cp.url, "o/one", "o/two", "Claude sign-in", "GitHub token", "progress, questions and results", "Connect? [y/N]")
+	}
+	for _, typed := range []string{"y\n", "Yes\n"} {
+		dir, cp := freshMac(t)
+		c, out := typing(typed)
+		if err := enroll(context.Background(), dir, []string{"-url", cp.url, "CODE"}, c); err != nil || !isEnrolled(t, dir) {
+			t.Fatalf("%q: %v", typed, err)
+		}
+		after := out.String()[strings.Index(out.String(), "[y/N]"):]
+		has(t, after, cp.url, "Dana", "old-mac", protocol.Fingerprint(cp.control))
+	}
+}
+
+func TestEnrollFlags(t *testing.T) {
+	for name, args := range map[string]func(url string) []string{
+		"flags first": func(u string) []string { return []string{"-yes", "-url", u, "CODE"} },
+		"code first":  func(u string) []string { return []string{"CODE", "-url", u, "-yes"} },
+		"in between":  func(u string) []string { return []string{"-url=" + u, "CODE", "--yes"} },
+	} {
+		dir, cp := freshMac(t)
+		var out bytes.Buffer
+		if err := enroll(context.Background(), dir, args(cp.url), console{in: strings.NewReader(""), out: &out}); err != nil || !isEnrolled(t, dir) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestWithoutATerminalNothingIsSent(t *testing.T) {
+	dir, cp := freshMac(t)
+	nobody := console{in: strings.NewReader("y\n"), out: &bytes.Buffer{}}
+	if err := enroll(context.Background(), dir, []string{"-url", cp.url, "CODE"}, nobody); err == nil || !strings.Contains(err.Error(), "-yes") {
+		t.Errorf("enroll: %v", err)
+	}
+	if cp.called() != "" {
+		t.Errorf("sent %s", cp.called())
+	}
+	connect(t, dir, cp)
+	if err := unenroll(context.Background(), dir, nil, nobody); err == nil || !strings.Contains(err.Error(), "-yes") {
+		t.Errorf("unenroll: %v", err)
+	}
+	if cp.called() != protocol.PathEnroll || !isEnrolled(t, dir) {
+		t.Errorf("sent %s", cp.called())
+	}
+}
+
+func connect(t *testing.T, dir config.Dir, cp *controlPlane) {
+	t.Helper()
+	if _, err := uplink.Enroll(context.Background(), dir, cp.url, "CODE", "test"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHelpDoesNothingElse(t *testing.T) {
+	dir, cp := freshMac(t)
+	connect(t, dir, cp)
+	for name, run := range map[string]func(context.Context, config.Dir, []string, console) error{"enroll": enroll, "unenroll": unenroll} {
+		for _, args := range [][]string{{"-h"}, {"--help"}, {"-yes", "-h"}} {
+			c, out := typing("y\n")
+			if err := run(context.Background(), dir, args, c); err != nil {
+				t.Errorf("%s %v: %v", name, args, err)
+			}
+			has(t, out.String(), "usage: factory runner "+name, "-yes")
+		}
+	}
+	if cp.called() != protocol.PathEnroll || !isEnrolled(t, dir) {
+		t.Errorf("help did something: %s", cp.called())
+	}
+}
+
+func saveTask(t *testing.T, dir config.Dir, task runner.Task) {
+	t.Helper()
+	if err := config.WriteJSON(dir.Path("tasks", task.ID+".json"), task); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnenroll(t *testing.T) {
+	dir, cp := freshMac(t)
+	connect(t, dir, cp)
+	for _, task := range []runner.Task{
+		{ID: "is-running", State: runner.Running, Remote: true, RunnerID: "r1"},
+		{ID: "is-queued", State: runner.Queued, Remote: true, RunnerID: "r1"},
+		{ID: "is-waiting", State: runner.Waiting, Remote: true, RunnerID: "r1"},
+		{ID: "is-done", State: runner.Idle, Remote: true, RunnerID: "r1"},
+		{ID: "is-local", State: runner.Running},
+	} {
+		saveTask(t, dir, task)
+	}
+	c, out := typing("n\n")
+	if err := unenroll(context.Background(), dir, nil, c); err == nil || !isEnrolled(t, dir) {
+		t.Fatalf("said no: %v", err)
+	}
+	has(t, out.String(), cp.url, "is-running", "is-queued", "is-waiting", "[y/N]")
+	if strings.Contains(out.String(), "is-done") || strings.Contains(out.String(), "is-local") {
+		t.Errorf("names tasks it will not stop:\n%s", out)
+	}
+	c, _ = typing("y\n")
+	if err := unenroll(context.Background(), dir, nil, c); err != nil || isEnrolled(t, dir) {
+		t.Fatalf("said yes: %v", err)
+	}
+	if cp.called() != protocol.PathEnroll+" "+protocol.PathUnenroll {
+		t.Errorf("calls: %s", cp.called())
+	}
+	c, out = typing("")
+	if err := unenroll(context.Background(), dir, nil, c); err != nil {
+		t.Error(err)
+	}
+	has(t, out.String(), "not enrolled")
+}
+
+func TestUnenrollWithoutTheServer(t *testing.T) {
+	dir, cp := freshMac(t)
+	connect(t, dir, cp)
+	cp.broken = true
+	c, out := typing("")
+	if err := unenroll(context.Background(), dir, []string{"-yes"}, c); err != nil || isEnrolled(t, dir) {
+		t.Fatalf("still enrolled: %v", err)
+	}
+	has(t, out.String(), "revoke", "r1", "502")
+}
+
+func TestUnenrollOnACopiedMac(t *testing.T) {
+	dir, cp := freshMac(t)
+	connect(t, dir, cp)
+	copyFromAnotherMac(t, dir)
+	c, out := typing("")
+	if err := unenroll(context.Background(), dir, []string{"-yes"}, c); err != nil || isEnrolled(t, dir) {
+		t.Fatalf("still enrolled: %v", err)
+	}
+	if cp.called() != protocol.PathEnroll {
+		t.Errorf("the original Mac was cut off: %s", cp.called())
+	}
+	has(t, out.String(), "copied from another Mac")
+}
+
+// copyFromAnotherMac makes the folder look as if another Mac had enrolled.
+func copyFromAnotherMac(t *testing.T, dir config.Dir) {
+	t.Helper()
+	path := dir.Path("config", "control-plane.json")
+	id := map[string]any{}
+	if err := config.ReadJSON(path, &id); err != nil {
+		t.Fatal(err)
+	}
+	if id["machine"] == nil {
+		t.Skip("this computer has no readable hardware id")
+	}
+	id["machine"] = strings.Repeat("0", 64)
+	if err := config.WriteJSON(path, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStatusShowsWhyItDoesNotConnect(t *testing.T) {
+	dir, cp := freshMac(t)
+	line := func() string {
+		s, err := connection(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if got := line(); got != "" {
+		t.Errorf("not enrolled: %q", got)
+	}
+	connect(t, dir, cp)
+	has(t, line(), cp.url, "Dana", "r1")
+	copyFromAnotherMac(t, dir)
+	has(t, line(), "this folder was copied from another Mac: run factory runner unenroll, then enroll")
+}
+
+func TestUnenrollWhenACopyCannotBeRuledOut(t *testing.T) {
+	const warning = "the other Mac is disconnected too"
+	dir, cp := freshMac(t)
+	connect(t, dir, cp)
+	path := dir.Path("config", "control-plane.json")
+	id := map[string]any{}
+	if err := config.ReadJSON(path, &id); err != nil {
+		t.Fatal(err)
+	}
+	if id["machine"] != nil {
+		c, out := typing("n\n")
+		unenroll(context.Background(), dir, nil, c)
+		if strings.Contains(out.String(), warning) {
+			t.Errorf("warned on a Mac that is known:\n%s", out)
+		}
+	}
+	delete(id, "machine") // its hardware id could not be read when it enrolled
+	if err := config.WriteJSON(path, id); err != nil {
+		t.Fatal(err)
+	}
+	c, out := typing("n\n")
+	unenroll(context.Background(), dir, nil, c)
+	before, _, asked := strings.Cut(out.String(), "Disconnect?")
+	if !asked {
+		t.Fatalf("did not ask:\n%s", out)
+	}
+	has(t, before, warning)
+}
+
+// /dev/null looks like a terminal, but nobody answers there.
+func TestEndOfInputSuggestsYes(t *testing.T) {
+	dir, cp := freshMac(t)
+	c, _ := typing("")
+	if err := enroll(context.Background(), dir, []string{"-url", cp.url, "CODE"}, c); err == nil || !strings.Contains(err.Error(), "-yes") {
+		t.Errorf("%v", err)
+	}
+	c, _ = typing("n\n")
+	if err := enroll(context.Background(), dir, []string{"-url", cp.url, "CODE"}, c); err == nil || strings.Contains(err.Error(), "-yes") {
+		t.Errorf("after a no: %v", err)
+	}
+}

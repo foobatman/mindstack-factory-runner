@@ -55,15 +55,18 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 		if t := m.tasks[id]; t != nil {
 			// Input that arrived while the machine was shutting down.
 			late := t.State == Idle || t.State == Waiting || t.State == Stopped
-			if t.State == Running || (late && t.Question == nil && len(t.Pending) > 0) {
+			switch more := t.Question == nil && len(t.Pending) > 0; {
+			case more && (late || t.State == Running):
 				m.queueLocked(t)
+			case t.State == Running: // cut short just after its last input was done
+				t.State = Idle
 			}
 			m.saveLocked(t)
 		}
 		m.scheduleLocked()
 	}()
 
-	// A stop must also interrupt booting.
+	// A stop or a pause must also interrupt booting.
 	boot, cancelBoot := context.WithCancel(ctx)
 	defer cancelBoot()
 	go func() {
@@ -82,7 +85,7 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 	fail := func(err error) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		if t := m.tasks[id]; t != nil && !r.stopped && ctx.Err() == nil {
+		if t := m.tasks[id]; t != nil && !r.stopped && !r.paused && ctx.Err() == nil {
 			m.failLocked(t, err.Error())
 		}
 	}
@@ -151,8 +154,14 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 				return
 			}
 		}
+		// The run ends here and the task goes back to the queue.
+		if r.paused || m.pausedLocked(t) {
+			m.mu.Unlock()
+			return
+		}
 		in := t.Pending[0]
 		t.Pending = t.Pending[1:]
+		t.Current = &in // saved until the result is, in case the runner dies
 		t.State = Running
 		t.Attempt++
 		snapshot := *t
@@ -177,20 +186,37 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 		return false
 	}
 	defer m.saveLocked(t)
+	t.Current = nil // every path below records what became of it
 	if turn.SessionID != "" {
 		t.SessionID = turn.SessionID
 	}
-	requeue := func() { t.Pending = append([]Input{in}, t.Pending...) }
+	requeue := func() { t.Pending = append([]Input{in.resume(turn)}, t.Pending...) }
 	if r.stopped {
 		return false
 	}
-	if ctx.Err() != nil { // the runner is shutting down
+	// The runner is shutting down. A turn that got to its result all the same is
+	// recorded below: running it again would repeat it, or send a prompt over
+	// the question it has just asked. The caller starts nothing more.
+	if finished := err == nil && (turn.Outcome == claude.Done || turn.Outcome == claude.Asked); ctx.Err() != nil && !finished {
 		requeue()
 		m.queueLocked(t)
 		return false
 	}
 	cost := max(0, turn.CostUSD-t.CostUSD)
 	t.CostUSD = max(t.CostUSD, turn.CostUSD)
+	// Interrupted for want of a lease, which is not the task's fault. A turn that
+	// got to its result all the same is not run again.
+	if r.paused && (err != nil || turn.Outcome == claude.Failed) {
+		requeue()
+		m.queueLocked(t)
+		return false
+	}
+	// Left over from a runner that died. Nothing was run, so it is no attempt.
+	// The input is not an answer any more, so this happens once.
+	if errors.Is(err, errAnswerTaken) {
+		requeue()
+		return true
+	}
 	if turn.Denials > 0 {
 		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: fmt.Sprintf("%d actions were refused", turn.Denials)})
 	}
@@ -211,6 +237,9 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 		}
 		// Messages sent during the run wait until the question is answered.
 		t.State = Waiting
+		if r.paused { // this run can take no more turns
+			return false
+		}
 		return m.waitLocked(ctx, r, t)
 	case claude.UsageLimit:
 		m.paused = turn.LimitReset
@@ -262,21 +291,25 @@ func (m *Manager) waitLocked(ctx context.Context, r *run, t *Task) bool {
 	return t.Question == nil && !r.stopped && ctx.Err() == nil
 }
 
+// errAnswerTaken means Claude had already taken the answer it was sent.
+var errAnswerTaken = errors.New("Claude has already taken this answer")
+
 // turn runs one claude -p process.
 func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in Input, token string, red *redact.Redactor) (*claude.Turn, error) {
 	turn := &claude.Turn{}
-	var stdin []byte
-	switch {
-	case in.QuestionID != "":
+	if in.QuestionID != "" {
 		b, err := json.Marshal(in.Answers)
 		if err != nil {
 			return turn, err
 		}
-		// Root-owned, so Claude cannot write its own answer. No prompt is
-		// sent: a resume with no prompt completes the paused tool call.
+		// Root-owned, so Claude cannot write its own answer.
 		if err := vm.WriteFile(ctx, path.Join(claude.AnswerDir, in.QuestionID+".json"), b); err != nil {
 			return turn, fmt.Errorf("write answer: %w", err)
 		}
+	}
+	var stdin []byte
+	switch {
+	case in.answer(): // a resume with no prompt completes the paused tool call
 	case t.SessionID == "":
 		stdin = []byte(claude.FirstPrompt(t.Repo, t.Branch, in.Text, in.Context))
 	default:
@@ -355,12 +388,18 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 	<-read
 	turn.Text = red.String(turn.Text)
 	for i := range turn.Questions {
+		// Every string in a question comes from the guest.
+		clean := func(s *string) {
+			leaked = leaked || red.Leaked(*s)
+			*s = red.String(*s)
+		}
 		q := &turn.Questions[i]
-		leaked = leaked || red.Leaked(q.Question)
-		q.Question = red.String(q.Question)
+		clean(&q.Question)
+		clean(&q.Header)
+		q.Header = cut(q.Header, maxHeaderBytes)
 		for j := range q.Options {
-			q.Options[j].Label = red.String(q.Options[j].Label)
-			q.Options[j].Description = red.String(q.Options[j].Description)
+			clean(&q.Options[j].Label)
+			clean(&q.Options[j].Description)
 		}
 	}
 	if leaked {
@@ -375,6 +414,10 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 	}
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		return turn, fmt.Errorf("run passed its %s limit", m.RunLength)
+	}
+	if in.answer() && claude.AnswerTaken(string(stderr)) {
+		turn.PastAnswer = true
+		return turn, errAnswerTaken
 	}
 	return turn, fmt.Errorf("claude ended without a result (exit %d, %v): %s", code, execErr, red.String(string(stderr)))
 }
@@ -435,22 +478,20 @@ func (m *Manager) failLocked(t *Task, why string) {
 	m.saveLocked(t)
 }
 
-// emitLocked appends to the task's event log, which stands in for the control
-// plane until it exists.
+// emitLocked appends to the task's event log. For a task from the control plane
+// the log is also the outbox: see Unsent.
 func (m *Manager) emitLocked(t *Task, e protocol.Event) {
 	t.Events++
 	e.N, e.Time, e.TaskID, e.Attempt = t.Events, time.Now().UTC(), t.ID, t.Attempt
+	if t.Remote {
+		e.Attempt = t.Claim
+	}
 	if len(e.Text) > maxEventText {
 		e.Text = e.Text[:maxEventText] + "…"
 	}
 	e.Text = redact.New().String(e.Text)
-	f, err := m.openTrace(t.ID, "events.jsonl")
-	if err != nil {
-		m.Log.Error("event log", "error", err)
-		return
-	}
-	defer f.Close()
-	if err := json.NewEncoder(f).Encode(e); err != nil {
+	e.Questions = shorten(e.Questions)
+	if err := m.appendEvent(e); err != nil {
 		m.Log.Error("event log", "error", err)
 	}
 }

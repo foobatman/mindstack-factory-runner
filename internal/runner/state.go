@@ -2,8 +2,11 @@
 package runner
 
 import (
+	"encoding/json"
+	"strconv"
 	"time"
 
+	"github.com/foobatman/mindstack-factory-runner/internal/claude"
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
@@ -20,12 +23,31 @@ const (
 	Stopped State = "stopped"
 )
 
-// Input is something waiting to be given to Claude.
+// Input is something waiting to be given to Claude: a message, or an answer. An
+// answer with a text is one that Claude has taken already: see resume.
 type Input struct {
-	Text       string            `json:"text,omitempty"`
-	Context    []protocol.Quote  `json:"context,omitempty"`
-	QuestionID string            `json:"question_id,omitempty"`
-	Answers    map[string]string `json:"answers,omitempty"`
+	Text       string           `json:"text,omitempty"`
+	Context    []protocol.Quote `json:"context,omitempty"`
+	QuestionID string           `json:"question_id,omitempty"`
+	// Answers is what the answer file will hold: see claude.Answers.
+	Answers map[string]string `json:"answers,omitempty"`
+}
+
+// answer reports whether the input completes a paused question, and so must be
+// sent without a prompt.
+func (in Input) answer() bool { return in.QuestionID != "" && in.Text == "" }
+
+// resume is the input for running a turn again that was cut short.
+//
+// Claude Code takes an answer once. After that it refuses to resume without a
+// prompt, so it is asked to continue. Before that a prompt would drop the paused
+// question, so the answer is sent as it was. The answer file is written either
+// way, because a killed Claude Code may not have saved that it took the answer.
+func (in Input) resume(turn *claude.Turn) Input {
+	if in.answer() && turn.PastAnswer {
+		in.Text = claude.ContinuePrompt(in.Answers)
+	}
+	return in
 }
 
 // Question is an unanswered round.
@@ -33,6 +55,29 @@ type Question struct {
 	ID        string              `json:"id"`
 	Questions []protocol.Question `json:"questions"`
 	Asked     time.Time           `json:"asked"`
+}
+
+// UnmarshalJSON also reads what v0.1.2 saved: questions without an ID, and
+// "multiSelect" for "multi_select". Such a question may still be waiting.
+func (q *Question) UnmarshalJSON(b []byte) error {
+	type plain Question
+	if err := json.Unmarshal(b, (*plain)(q)); err != nil {
+		return err
+	}
+	var old struct {
+		Questions []struct {
+			MultiSelect bool `json:"multiSelect"`
+		} `json:"questions"`
+	}
+	if err := json.Unmarshal(b, &old); err != nil {
+		return err
+	}
+	for i := range q.Questions {
+		if x := &q.Questions[i]; x.ID == "" {
+			x.ID, x.MultiSelect = strconv.Itoa(i+1), x.MultiSelect || old.Questions[i].MultiSelect
+		}
+	}
+	return nil
 }
 
 // Task is the durable record. The microVM is disposable; this, the task volume
@@ -47,12 +92,27 @@ type Task struct {
 	Attempts  int       `json:"attempts"` // failed tries of the current input
 	Attempt   int       `json:"attempt"`  // turns started
 	Pending   []Input   `json:"pending,omitempty"`
+	Current   *Input    `json:"current,omitempty"` // the input of the turn under way
 	Question  *Question `json:"question,omitempty"`
 	Note      string    `json:"note,omitempty"`
 	CostUSD   float64   `json:"cost_usd,omitempty"`
 	Events    int       `json:"events"`
-	Created   time.Time `json:"created"`
-	Queued    time.Time `json:"queued"`
+	// Remote marks a task the control plane sent. Only those are reported to
+	// it, and only those can it act on.
+	Remote bool `json:"remote,omitempty"`
+	// RunnerID is the enrollment that sent a remote task. Only the control
+	// plane of that enrollment hears about it or may act on it.
+	RunnerID string `json:"runner_id,omitempty"`
+	// Lease and Claim are the control plane's lease and attempt number. Claim
+	// is not Attempt: that one counts turns on this Mac.
+	Lease string `json:"lease,omitempty"`
+	Claim int    `json:"claim,omitempty"`
+	Sent  int    `json:"sent,omitempty"` // events the control plane has saved
+	// Applied holds recent command IDs, so a command delivered twice is
+	// applied once.
+	Applied []string  `json:"applied,omitempty"`
+	Created time.Time `json:"created"`
+	Queued  time.Time `json:"queued"`
 }
 
 // priority orders the queue: answers, then follow-ups, then new work.

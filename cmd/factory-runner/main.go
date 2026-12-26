@@ -1,5 +1,6 @@
-// Command factory is the runner: it runs Claude Code in disposable microVMs on
-// this Mac. Until the control plane exists, tasks come from these commands.
+// Command factory-runner is the runner: it runs Claude Code in disposable
+// microVMs on this Mac. Tasks come from these commands, or from a control plane
+// the Mac is enrolled with.
 package main
 
 import (
@@ -27,6 +28,7 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/internal/runner"
 	"github.com/foobatman/mindstack-factory-runner/internal/sandbox/msb"
+	"github.com/foobatman/mindstack-factory-runner/internal/uplink"
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
@@ -41,6 +43,8 @@ Set up, once:
   factory runner login                    sign in to Claude
   factory runner repo add <owner/name>    approve a repository
   factory runner github-token             save a token for private repos and pull requests
+  factory runner enroll [-url URL] <code> connect this Mac to a control plane; it asks first (-yes: does not)
+  factory runner unenroll                 disconnect it; it asks first (-yes: does not)
   factory runner verify                   check the isolation
   factory runner doctor                   check this Mac
   factory runner version                  print the version
@@ -104,6 +108,10 @@ func dispatch(ctx context.Context, args []string) error {
 		return task(ctx, dir, rest)
 	case "repo":
 		return repo(dir, rest)
+	case "enroll":
+		return enroll(ctx, dir, rest, terminal())
+	case "unenroll":
+		return unenroll(ctx, dir, rest, terminal())
 	case "github-token":
 		return saveSecret(dir, runner.GitHubToken, "Paste a fine-grained GitHub token limited to the repo (Contents and Pull requests: read and write)")
 	case "logout":
@@ -179,8 +187,8 @@ func saveSecret(dir config.Dir, name, prompt string) error {
 	return dir.SetSecret(name, s)
 }
 
-// serve runs the task manager and reads commands from the spool folder. It
-// opens no port.
+// serve runs the task manager, reads commands from the spool folder and, when
+// enrolled, syncs with the control plane. It opens no port.
 func serve(ctx context.Context, dir config.Dir, wait bool) error {
 	logFile, err := openLog(dir.Path("logs", "runner.log"), maxLog)
 	if err != nil {
@@ -209,6 +217,14 @@ func serve(ctx context.Context, dir config.Dir, wait bool) error {
 		return err
 	}
 	log.Info("runner ready")
+	linked := make(chan struct{})
+	go func() {
+		defer close(linked)
+		uplink.Run(ctx, uplink.Options{Dir: dir, Tasks: mgr, Log: log, Version: version, SignedIn: func() bool {
+			token, err := dir.Secret(runner.ClaudeToken)
+			return err == nil && token != ""
+		}})
+	}()
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -217,6 +233,7 @@ func serve(ctx context.Context, dir config.Dir, wait bool) error {
 		select {
 		case <-ctx.Done():
 			log.Info("shutting down microVMs")
+			<-linked
 			mgr.Wait()
 			return nil
 		case <-tick.C:
@@ -230,7 +247,7 @@ type reply struct {
 }
 
 // readSpool handles waiting command files in order and writes a reply for each.
-// It stands in for the control plane's sync call.
+// The control plane's commands arrive through the uplink package instead.
 func readSpool(dir config.Dir, mgr *runner.Manager, log *slog.Logger) {
 	entries, err := os.ReadDir(dir.Path("spool")) // sorted by name, so by time
 	if err != nil {
@@ -409,7 +426,7 @@ func watch(ctx context.Context, dir config.Dir, id string) error {
 				last = e.N
 				fmt.Printf("%s %-9s %s\n", e.Time.Local().Format(time.TimeOnly), e.Type, plain(e.Text))
 				if e.Type == protocol.EventQuestion {
-					printQuestions(e.Questions)
+					printQuestions(os.Stdout, e.Questions)
 					fmt.Println("answer with: factory runner task answer", id)
 				}
 			}
@@ -423,11 +440,11 @@ func watch(ctx context.Context, dir config.Dir, id string) error {
 	}
 }
 
-func printQuestions(qs []protocol.Question) {
+func printQuestions(out io.Writer, qs []protocol.Question) {
 	for _, q := range qs {
-		fmt.Println("\n" + plain(q.Question))
+		fmt.Fprintln(out, "\n"+plain(q.Question))
 		for i, o := range q.Options {
-			fmt.Printf("  %d. %s  %s\n", i+1, plain(o.Label), plain(o.Description))
+			fmt.Fprintf(out, "  %d. %s  %s\n", i+1, plain(o.Label), plain(o.Description))
 		}
 	}
 }
@@ -442,19 +459,77 @@ func answer(ctx context.Context, dir config.Dir, id string) error {
 	if t.Question == nil {
 		return errors.New("no question is open")
 	}
-	in := bufio.NewReader(os.Stdin)
-	answers := map[string]string{}
-	for _, q := range t.Question.Questions {
-		printQuestions([]protocol.Question{q})
-		fmt.Print("number, or your own answer: ")
-		s, err := in.ReadString('\n')
-		if s = strings.TrimSpace(s); s == "" {
-			return errors.Join(errors.New("no answer"), err)
-		}
-		if n, err := strconv.Atoi(s); err == nil && n >= 1 && n <= len(q.Options) {
-			s = q.Options[n-1].Label
-		}
-		answers[q.Question] = s
+	answers, err := askRound(os.Stdin, os.Stdout, t.Question.Questions)
+	if err != nil {
+		return err
 	}
 	return send(ctx, dir, &protocol.Command{Type: protocol.Answer, TaskID: id, QuestionID: t.Question.ID, Answers: answers})
+}
+
+// askRound asks each question of a round and returns the answers by question ID.
+func askRound(r io.Reader, out io.Writer, questions []protocol.Question) (map[string][]string, error) {
+	in := bufio.NewReader(r)
+	answers := map[string][]string{}
+	for _, q := range questions {
+		printQuestions(out, []protocol.Question{q})
+		prompt := "number, or your own answer: "
+		if q.MultiSelect {
+			prompt = "you can choose several: numbers such as 1,3, or your own answer: "
+		}
+		for answers[q.ID] == nil {
+			fmt.Fprint(out, prompt)
+			typed, readErr := in.ReadString('\n')
+			if typed = strings.TrimSpace(typed); typed == "" {
+				return nil, errors.Join(errors.New("no answer"), readErr)
+			}
+			a, err := readAnswer(q, typed)
+			if err != nil {
+				if readErr != nil { // nobody is there to try again
+					return nil, err
+				}
+				fmt.Fprintln(out, err)
+				continue
+			}
+			answers[q.ID] = a
+		}
+	}
+	return answers, nil
+}
+
+// readAnswer turns what was typed into the labels of the options it names, or
+// leaves it as the owner's own words. Nothing but numbers is meant as a choice,
+// so if it names none it is refused rather than sent as text. A label comes
+// before a number, because it may look like one: "8080", or "10,000".
+func readAnswer(q protocol.Question, typed string) ([]string, error) {
+	labelled := func(s string) int {
+		return slices.IndexFunc(q.Options, func(o protocol.Option) bool { return strings.TrimSpace(plain(o.Label)) == s })
+	}
+	typed = strings.TrimSpace(typed)
+	if i := labelled(typed); i >= 0 {
+		return []string{q.Options[i].Label}, nil
+	}
+	if len(q.Options) == 0 || strings.Trim(typed, "0123456789, \t") != "" {
+		return []string{typed}, nil
+	}
+	var labels []string
+	for _, p := range strings.FieldsFunc(typed, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+		i := labelled(p)
+		if i < 0 {
+			n, err := strconv.Atoi(p)
+			if err != nil || n < 1 || n > len(q.Options) {
+				return nil, fmt.Errorf("there is no option %s; to answer with a number of your own, add a word to it", p)
+			}
+			i = n - 1
+		}
+		if l := q.Options[i].Label; !slices.Contains(labels, l) {
+			labels = append(labels, l)
+		}
+	}
+	switch {
+	case len(labels) == 0:
+		return nil, errors.New("that names no option")
+	case len(labels) > 1 && !q.MultiSelect:
+		return nil, errors.New("this question takes one choice")
+	}
+	return labels, nil
 }

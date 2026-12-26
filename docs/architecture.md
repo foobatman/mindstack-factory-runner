@@ -1,19 +1,81 @@
 # Architecture
 
-This describes the code as it is. The product spec also covers the control plane,
-Slack and Linear, which are not built yet.
+This describes the code as it is. The control plane is a separate repository.
+The product spec also covers Slack and Linear, which are not built yet.
 
 ## Parts
 
 ```
 factory runner task ...  ──files──▶  factory runner start  ──microsandbox──▶  microVM
-(later: control plane)               queue, limits, traces                  Claude Code, repo,
+control plane            ◀──HTTPS──  queue, limits, traces                  Claude Code, repo,
                                                                             database, browser
 ```
 
-The runner opens no port. Today commands arrive as JSON files in
-`~/.mindstack-factory/spool`; the control plane will deliver the same
-`protocol.Command` over HTTPS, signed (`protocol.Verifier`).
+The runner opens no port. Commands arrive as JSON files in
+`~/.mindstack-factory/spool`, or from the control plane as the same
+`protocol.Command`, signed.
+
+## The control plane link
+
+`factory runner enroll` makes a device key and exchanges a one-time code for a
+runner ID and the key that signs commands. The code and all later traffic need
+https, except to a control plane on the same Mac. `internal/uplink` then does
+the rest. Every request is signed with the device key (`protocol.SignRequest`),
+enrolling too, with an empty runner ID. Request and command signatures each start
+from a label of their own, so neither can pass for the other.
+
+The messages, limits and codes are in `protocol/`, which both sides import:
+`api.go` for the calls, `errors.go` for the reasons a request (`Error`) or a
+command (`Ack`) is refused. Code decides; text is only for people. Commands are
+decoded strictly, everything else leniently.
+
+- **Enrolling again after a lost reply.** The key, the address and a hash of the
+  code are saved as `secrets/pending-enrollment` before the call. The same code
+  and address use the same key, and the control plane then gives the same answer.
+  A refused code, or another code or address, discards that key.
+- **Sync.** A held call reports free slots and the tasks the runner holds, which
+  renews their leases. It returns signed commands. The runner checks signature,
+  runner ID, expiry and sequence number (`protocol.Verifier`), applies them,
+  and acknowledges each, with the reason if it refused. An unacknowledged
+  command is sent again, and a repeat is applied once. A reply with no commands
+  is not followed by another call for at least a second.
+- **Late commands.** A command whose only fault is that it has expired, or is
+  valid for too long (`protocol.ErrNotCurrent`), is not acknowledged: late
+  delivery and a wrong clock cause that. The rest of its batch is left too, so
+  nothing overtakes it, and the runner warns and backs off before asking again.
+- **Lease.** The control plane's tasks may run until the lease (90 seconds unless
+  the control plane says otherwise) after the last completed sync was *sent*,
+  because the server counts from then. After that `Manager.Tick` interrupts their
+  turns; the input goes back to the queue without using an attempt, and none of
+  them starts before a sync succeeds. That holds after a restart too. Waiting
+  questions stay open and local tasks are not touched. The clock is Go's
+  monotonic one, which stands still while the Mac sleeps. The runner gives up a
+  held sync when its report changes, which does not renew the lease, so once a
+  third of the lease has gone by it lets one complete. A call times out after 30
+  seconds, so that one lost reply does not cause a pause. A lease under 60 seconds
+  is treated as 60.
+- **One runner per enrollment.** Each runner process has a random `instance`. The
+  newest takes over; one that was superseded is refused with `duplicate_runner`,
+  stops its tasks, keeps the identity and stays quiet until it is restarted.
+- **Copied folders.** The identity holds a hash of the Mac's hardware ID. If it
+  does not match, the runner does not connect, and `unenroll` is local only, so
+  that it does not cut off the first Mac. An ID that cannot be read is not a
+  mismatch.
+- **Events.** A task's `events.jsonl` is its outbox. Events stay there until the
+  control plane has saved them, so being offline or restarting loses none. A
+  task counts as held until then. Event numbers are never reused, a line cut
+  short by a crash is passed over, and a task whose events are not taken is set
+  aside for longer each time (up to a minute) while the others go on.
+- **Enrollments.** A task remembers the runner ID of the enrollment that sent
+  it. Only that enrollment's control plane hears about it or can act on it.
+- A command from the control plane cannot touch a task started on this Mac, and
+  such tasks are never reported to it.
+- A revoked runner stops the control plane's tasks and forgets it. So does
+  `factory runner unenroll`, after asking the control plane to revoke it: a running runner stops those tasks, and one that
+  was not running stops them when it next starts.
+
+The control plane gets the text in events: Claude's progress lines, questions
+and results. Conversations and traces stay on the Mac.
 
 ## A task
 
@@ -35,6 +97,11 @@ One run, in `internal/runner/execute.go`:
 3. Read `stream-json` events. The result event decides what happens next.
 4. Copy the conversation out, then destroy the microVM.
 
+The input of a turn is saved with the task until the turn's result is recorded,
+so a runner that dies mid-turn runs it again. An answer is the exception: see
+below. A turn that finishes or asks a question just as the runner shuts down is
+recorded as usual and not run again.
+
 ## Questions
 
 Claude calls `AskUserQuestion`. The hook in `guest.py` finds no answer and
@@ -42,9 +109,39 @@ returns `defer`, so the process ends. The runner keeps the microVM for five
 minutes. When the answer comes, the runner writes it to a root-owned folder and
 resumes the session with no prompt; the same hook then returns the answer.
 
+Claude Code takes an answer once. When a turn that carries one is cut short (a
+pause, a shutdown, a failed attempt), what goes back in the queue depends on
+whether Claude had taken it (`Input.resume`):
+
+- **Not yet:** the answer again, with no prompt, because a prompt drops the
+  paused question.
+- **Taken** (a tool result or a reply was seen): a prompt to continue, because
+  Claude Code now refuses to resume without one. It repeats the answer, since an
+  interruption while the question tool runs is recorded as the user refusing it.
+  It also says that any other question has not been answered, since Claude may
+  have started to ask one.
+  The answer file is written too, in case a killed Claude Code had not saved that
+  it took the answer.
+- **Unknown,** after the runner itself died: the answer. If Claude Code says that
+  no question is paused, the prompt to continue follows without using an attempt.
+
 The hook is installed with `--settings` (`turnSettings` in `claude.go`), not
 managed settings: Claude Code 2.1.358 does not let a managed hook approve
 `AskUserQuestion`, and the answer is lost.
+
+While a question is open, only an answer reaches Claude. On this Mac
+`factory runner task send` counts as the answer; a message from the control
+plane waits and is sent after it, and only its `answer` command answers.
+
+The runner numbers the questions of a round, and answers are keyed by that ID: a
+list, because a question may allow several choices. Claude's tool wants one string
+for each question text, so `claude.Answers` joins them; that format is used nowhere
+else. Task files from v0.1.2, which have no IDs, get them when they are loaded.
+
+Every string in a question is redacted. A round too large for one event
+(`protocol.MaxEventBytes`) is shortened field by field for sending, with the
+same number of questions and options. The runner keeps the full text and
+matches the answer to it.
 
 Settings that Claude can write must not be able to replace that answer:
 

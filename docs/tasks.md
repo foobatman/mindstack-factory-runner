@@ -41,8 +41,12 @@ tests pass on Linux. "Proved" means it was seen working for real.
 
 - C0 Stop settings Claude can write from replacing the owner's answer, or giving one
   first: done, covered by `make integration`
-- C1 Enrolment: device key pair and one-time code
-- C2 `sync` and `events` HTTPS client, signed requests, leases and attempt numbers
+- C1 Enrolment: device key pair and one-time code, safe to repeat after a lost
+  reply; revoked on `unenroll`; copied folders and second runners stopped: written
+- C2 `sync` and `events` HTTPS client, signed requests, leases and attempt numbers,
+  pausing without a lease: written. An earlier version was tried against a control
+  plane on the same Linux machine with a stand-in for the microVM. Not yet run on
+  a Mac
 - C3 `save_and_stop` for reassignment, live token refresh
 - C4 Combine waiting follow-ups into one message
 - C5 Network request log in the trace folder; 20 GB trace warning
@@ -69,8 +73,10 @@ tests pass on Linux. "Proved" means it was seen working for real.
 
 ## D. Control plane (Go, AWS)
 
-- D1 Postgres schema and `TaskQueue` (enqueue, claim, renew, complete, cancel)
-- D2 Runner endpoints and KMS command signing
+- D1 Postgres schema and `TaskQueue` (enqueue, claim, renew, complete, cancel):
+  written, in the control plane repository
+- D2 Runner endpoints and KMS command signing: endpoints written; commands are
+  signed with a key file, KMS is still to do
 - D3 GitHub App: one-repo, one-hour tokens; `factory/` branch ruleset
 - D4 Slack: mention, ownership, progress message, questions, stop, status
 - D5 Linear: assigned and in Todo, agent session, questions, reassignment, 10-minute sweep
