@@ -13,3 +13,15 @@ blocked() {
   echo "not blocked: HTTP $code, curl exit $rc, $*: ${body:0:200}"
   return 1
 }
+
+# unresolved succeeds only if the filter itself answered that the name does not
+# exist. Pass a name that really exists, so that this answer cannot have come
+# from the internet. No answer at all also fails: it proves nothing.
+unresolved() {
+  local out status
+  out=$(dig +tries=1 +time="${MAX_TIME:-8}" "$@" 2>&1)
+  status=$(sed -n 's/.*->>HEADER<<-.*status: \([A-Z]*\),.*/\1/p' <<<"$out")
+  if [ "$status" = NXDOMAIN ]; then return 0; fi
+  echo "lookup not refused: ${status:-no answer}, $*: ${out:0:300}"
+  return 1
+}

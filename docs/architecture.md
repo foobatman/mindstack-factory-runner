@@ -168,6 +168,7 @@ away from the commands Claude runs. The scrub needs `bubblewrap` in the image.
 | --- | --- | --- |
 | No host folder in the guest | `msb.Create` | `TestChecks` |
 | Deny-by-default network | `sandbox/network.go`, `msb.network` | `TestChecks` |
+| Only listed names can be looked up, so DNS carries nothing out | `msb.network` | `TestChecks` |
 | GitHub token added outside the guest | `msb.Create` | `TestChecks`, `verify -repo` |
 | Claude token hidden from commands | `claude.Env`, the scrub | `TestCommandsCannotSeeClaudeToken` |
 | Claude cannot change its managed settings or the answer files | Root-owned files | `TestProtectedFiles` |

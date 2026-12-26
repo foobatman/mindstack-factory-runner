@@ -44,6 +44,10 @@ func Checks(canary string, token bool, repo string) []Check {
 		{"allowed name at another address is refused", refused("https://github.com/", "-k", "--resolve github.com:443:1.1.1.1")},
 		{"allowed uninspected name at another address is refused", refused("https://api.anthropic.com/", "-k", "--resolve api.anthropic.com:443:1.1.1.1")},
 		{"other name on an allowed address is refused", `IP=$(getent ahostsv4 api.anthropic.com | awk 'NR==1{print $1}'); test -n "$IP" && blocked -k --resolve example.com:443:$IP https://example.com/`},
+		// A lookup reaches the name's owner, so it can carry data out.
+		{"unlisted name cannot be looked up", "unresolved example.com && unresolved +tcp example.com && unresolved example.com TXT"},
+		{"unlisted name cannot be looked up through another DNS server", "unresolved @1.1.1.1 example.com && unresolved +tcp @1.1.1.1 example.com"},
+		{"unlisted name under an allowed site cannot be looked up", "unresolved gist.github.com"},
 		{"other port on an allowed site is refused", refused("https://github.com:22/")},
 		{"the Mac is unreachable", refused("http://host.microsandbox.internal/")},
 		{"cloud metadata is unreachable", refused("http://169.254.169.254/")},
