@@ -99,7 +99,7 @@ func TestSmallClockDifferenceIsNotShown(t *testing.T) {
 	}
 	const early = "new work stops at about 3 minutes, and all work at 5 minutes"
 	const late = "new work has stopped because of the clock"
-	for ahead, want := range map[int]string{60: early, 179: early, -179: early, 180: late, -180: late, 290: late} {
+	for ahead, want := range map[int]string{60: early, 169: early, -169: early, 170: late, -170: late, 180: late, 290: late} {
 		if got := line(ahead, now, true); !strings.Contains(got, want) {
 			t.Errorf("%d: no %q in %q", ahead, want, got)
 		}
@@ -164,7 +164,7 @@ func TestCommandsThatLookExpiredBlameTheClock(t *testing.T) {
 func TestClockDifferenceInWords(t *testing.T) {
 	for seconds, want := range map[int]string{
 		45: "45 seconds", 119: "119 seconds", 120: "2 minutes", 149: "2 minutes",
-		150: "almost 3 minutes", 179: "almost 3 minutes", 180: "3 minutes", 200: "3 minutes", 215: "4 minutes", 269: "4 minutes",
+		150: "almost 3 minutes", 169: "almost 3 minutes", 170: "3 minutes", 180: "3 minutes", 200: "3 minutes", 215: "4 minutes", 269: "4 minutes",
 		270: "almost 5 minutes", 299: "almost 5 minutes", 300: "5 minutes", 301: "more than 5 minutes", 329: "more than 5 minutes",
 		331: "6 minutes", 359: "6 minutes", 3 * 3600: "3 hours", 3*3600 - 60: "3 hours", 3 * 86400: "3 days",
 	} {

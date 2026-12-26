@@ -48,7 +48,7 @@ type Options struct {
 	timeout  time.Duration // longest one call may take
 	backoff  time.Duration // first wait after an error
 	minLease time.Duration // shortest lease the server can ask for
-	// statusEvery is how often the status file is written if nothing changes.
+	// statusEvery is how often at most the status file is written if only times change.
 	statusEvery time.Duration
 	forget      func(config.Dir) error // removes the identity
 }
@@ -398,17 +398,12 @@ func (l *link) post(ctx context.Context, path string, in, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, l.timeout)
 	defer cancel()
 	clock, err := post(ctx, l.client, l.id.URL, l.id.RunnerID, l.key, path, in, out)
-	if clock != nil {
-		l.record.measured(clock)
-	}
+	l.record.replied(clock, err == nil)
 	switch refusal(err) {
 	case protocol.CodeRevoked:
 		return errRevoked
 	case protocol.CodeDuplicateRunner:
 		return errDuplicate
-	}
-	if err == nil {
-		l.record.contact()
 	}
 	return err
 }

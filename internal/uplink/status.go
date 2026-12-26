@@ -80,8 +80,10 @@ const (
 )
 
 const (
-	// defaultStatusEvery is how often the file is written if only times change.
-	defaultStatusEvery = 30 * time.Second
+	// defaultStatusEvery is how often at most the file is written if only times
+	// change. It is less than a held sync takes, so each of those is written and
+	// the last contact is not shown as older than it is.
+	defaultStatusEvery = 5 * time.Second
 	// freshFor is how old a contact may be and still count as being connected.
 	// A held sync and the time between two writes fit in it.
 	freshFor = protocol.LeaseLength
@@ -90,13 +92,17 @@ const (
 	clockShown = 30 * time.Second
 	// clockRight is when a difference that was logged counts as gone.
 	clockRight = 15 * time.Second
-	// newWorkStops is the clock difference from which this Mac takes no commands,
-	// although requests are accepted up to protocol.MaxClockSkew. It is how long
-	// the control plane lets a command live, which is not in the protocol: with
-	// this Mac that far ahead a new command has expired, and with it that far
-	// behind the command has more time left than protocol.Verifier allows (6
-	// minutes). It is for display only.
-	newWorkStops = 3 * time.Minute
+	// newWorkStops is the clock difference from which the control plane gives this
+	// Mac no new tasks, although requests are accepted up to protocol.MaxClockSkew.
+	// It is 10 seconds less than a command lives (3 minutes), for the time one
+	// takes to arrive: with this Mac 3 minutes ahead a new command has expired, and
+	// with it that far behind the command has more time left than
+	// protocol.Verifier allows (6 minutes). The number is the control plane's
+	// (store.ClockStopsWork) and not in the protocol, so change both together. Here
+	// it is for display only.
+	newWorkStops = 170 * time.Second
+	// newWorkStopsAbout is newWorkStops as people read it.
+	newWorkStopsAbout = 3 * time.Minute
 	// clockSlack is how far in the future a contact may be and still be put
 	// down to the time between two readings of the clock.
 	clockSlack = 5 * time.Second
@@ -181,10 +187,23 @@ func (r *recorder) write() error {
 	return config.WriteJSON(r.path, r.status)
 }
 
-// measured notes how far this Mac's clock is off, and logs it when that changes.
-func (r *recorder) measured(c *Clock) {
+// replied notes a reply: how far this Mac's clock is off by it, which is logged
+// when that changes, and whether the call was accepted. c is nil if not known.
+// Both are written at once, or a changed clock would hold up the contact.
+func (r *recorder) replied(c *Clock, accepted bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	contact := func(s *Status) {
+		if accepted {
+			s.LastContact = time.Now()
+		}
+	}
+	if c == nil {
+		if accepted {
+			r.updateLocked(false, contact)
+		}
+		return
+	}
 	ahead := time.Duration(c.Ahead) * time.Second
 	changed := (ahead-r.clock).Abs() >= clockShown || r.clock != 0 && ahead.Abs() < clockRight
 	if changed {
@@ -196,7 +215,7 @@ func (r *recorder) measured(c *Clock) {
 			r.log.Warn(c.problem() + "; " + setClock)
 		}
 	}
-	r.updateLocked(changed, func(s *Status) { s.Clock = c })
+	r.updateLocked(changed, func(s *Status) { s.Clock = c; contact(s) })
 }
 
 // problem says how far the clock is off, rounded to the nearest minute from 2
@@ -218,7 +237,7 @@ func (c *Clock) problem() string {
 	}
 	near, about := d.Round(unit), ""
 	switch {
-	case d < near && (near == newWorkStops || near == protocol.MaxClockSkew):
+	case d < newWorkStops && near == newWorkStopsAbout, d < near && near == protocol.MaxClockSkew:
 		about = "almost "
 	case d > near && near == protocol.MaxClockSkew:
 		about = "more than "
@@ -240,7 +259,7 @@ const newWorkStopped = "new work has stopped because of the clock"
 
 // clockWarning is for a clock that is off while requests are still accepted.
 func clockWarning(c *Clock) string {
-	effect := fmt.Sprintf("new work stops at about %s, and all work at %s", span(newWorkStops), span(protocol.MaxClockSkew))
+	effect := fmt.Sprintf("new work stops at about %s, and all work at %s", span(newWorkStopsAbout), span(protocol.MaxClockSkew))
 	switch {
 	case c.off() >= protocol.MaxClockSkew: // still accepted, by a second or so
 		effect = newWorkStopped + ", and all work is about to stop"
@@ -282,11 +301,6 @@ func clockAhead(date string, received time.Time, wall, awake time.Duration) (tim
 		return 0, false
 	}
 	return received.Round(0).Sub(sent).Truncate(time.Second), true
-}
-
-// contact notes that the control plane accepted a call.
-func (r *recorder) contact() {
-	r.update(func(s *Status) { s.LastContact = time.Now() })
 }
 
 // connected notes that a sync was completed.
@@ -388,7 +402,12 @@ func Describe(dir config.Dir, id *Identity, running, outdated bool, now time.Tim
 	const soon = "This can take up to 30 seconds"
 	const pauses = "Its tasks pause after 90 seconds without contact and go on when it is back"
 	notCurrent := s.Trouble != nil && s.Trouble.Kind == troubleNotCurrent
+	// While the clock is the trouble, times it gave earlier cannot be compared with
+	// what it says now, so none is shown.
+	wrongClock := notCurrent || s.Trouble != nil && s.Trouble.Kind == troubleRefused && s.Trouble.Code == string(protocol.CodeClockSkew)
 	switch {
+	case !running && wrongClock:
+		return []string{"not checked, because the runner is not running: run factory runner start"}
 	case !running:
 		return []string{"not checked, because the runner is not running (" + last + "): run factory runner start"}
 	case s.Trouble != nil && !notCurrent:
@@ -407,6 +426,9 @@ func Describe(dir config.Dir, id *Identity, running, outdated bool, now time.Tim
 		case protocol.CodeUnknownRunner, protocol.CodeBadSignature: // only a new enrollment helps
 			tasks = "Its tasks pause after 90 seconds without contact, and unenrolling stops them"
 		}
+		if wrongClock {
+			return []string{fmt.Sprintf("refused: %s. %s", refusedBecause(s.Trouble, clock), tasks)}
+		}
 		return []string{fmt.Sprintf("refused since %s: %s (%s). %s", since, refusedBecause(s.Trouble, clock), last, tasks)}
 	case s.LastContact.IsZero():
 		return []string{"connecting: no contact yet. " + soon}
@@ -421,8 +443,7 @@ func Describe(dir config.Dir, id *Identity, running, outdated bool, now time.Tim
 		return []string{fmt.Sprintf("no contact is recorded for %s by this Mac's clock. If its clock was just changed or it just slept, "+
 			"that means nothing: run factory runner status again in 30 seconds. If this lasts, look in factory runner logs", span(age))}
 	case notCurrent: // its calls are accepted, and the last one is recent
-		return []string{fmt.Sprintf("connected, but since %s its commands look out of date, so this Mac does not take them: %s",
-			clockTime(s.Trouble.Since, now), notCurrentBecause(clock))}
+		return []string{"connected, but its commands look out of date, so this Mac does not take them: " + notCurrentBecause(clock)}
 	}
 	lines := []string{"connected (" + last + ")"}
 	if clock.off() >= clockShown {

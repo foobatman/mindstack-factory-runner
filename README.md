@@ -122,7 +122,8 @@ with `factory runner task start` stay on your Mac.
   has to revoke the runner ID it prints.
 - **Is it connected?** `factory runner status` says so, with the time of the last
   contact. Otherwise it says since when the control plane cannot be reached or
-  refuses this Mac, why, and what to do. For up to 30 seconds after the Mac slept
+  refuses this Mac, why, and what to do. It leaves out times while the trouble is
+  this Mac's clock. For up to 30 seconds after the Mac slept
   or its clock was changed it cannot tell, and says so. A runner that is running
   when you enroll connects by itself within a few seconds.
 - **Losing the connection.** After about 90 seconds without contact, tasks from

@@ -71,7 +71,8 @@ decoded strictly, everything else leniently.
 - **Status file.** `factory runner status` is another process, so the link keeps
   `logs/control-plane-status.json` for it: the last accepted call, the current
   trouble and its start, and the clock difference. It is written when one of these
-  changes in a way people would notice, and otherwise at most every 30 seconds.
+  changes in a way people would notice, and otherwise after each accepted call, but
+  at most every 5 seconds.
   Nothing is decided by it, and a missing or damaged one is ignored. A starting
   runner clears what an earlier one saw. "Connected" needs a running runner, a
   sync that succeeded and a contact in the last 90 seconds. The runner's own kinds
@@ -88,12 +89,14 @@ decoded strictly, everything else leniently.
 - **Clock.** The runner compares the time it receives a reply, refusals included,
   with the reply's `Date` header. The round trip is not halved out: a held call is
   answered long after it was sent, and `Date` is the time of the answer. A call
-  during which the Mac slept or its clock was set is not used. This is only shown
-  (from 30 seconds) and logged once per change; `protocol.MaxClockSkew` (5
-  minutes) is what the control plane enforces on requests. Commands stop sooner,
-  at about 3 minutes either way: the control plane gives them 3 minutes to live,
-  and the verifier refuses more than 6. The text uses a constant for that
-  (`newWorkStops`), since the protocol does not carry it.
+  during which the Mac slept or its clock was set is not used. The runner only
+  shows this (from 30 seconds) and logs it once per change. The control plane
+  measures the difference itself, from the time on each request, and decides by it:
+  it refuses requests beyond `protocol.MaxClockSkew` (5 minutes), and holds back
+  new tasks from 170 seconds either way. Commands would be of no use then: they
+  live 3 minutes, and the verifier refuses more than 6. The text uses a constant
+  for that (`newWorkStops`), since the protocol does not carry it. While the clock
+  is the trouble, `status` gives no times from before, which would be wrong.
 - A command from the control plane cannot touch a task started on this Mac, and
   such tasks are never reported to it.
 - A revoked runner stops the control plane's tasks and forgets it. So does

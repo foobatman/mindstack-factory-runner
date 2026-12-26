@@ -51,10 +51,18 @@ func TestDescribe(t *testing.T) {
 		"stale": {status: Status{RunnerID: "r1", Connected: true, LastContact: ago(5 * time.Minute)},
 			want: []string{"no contact is recorded for 5 minutes by this Mac's clock", "clock was just changed", "slept", "again in 30 seconds", "factory runner logs"}, not: "connected ("},
 		"commands refused": {status: Status{RunnerID: "r1", LastContact: ago(20 * time.Second), Trouble: trouble(troubleNotCurrent, "x")},
-			want: []string{"connected, but since " + clockTime(since, now), "look out of date"}, not: "5 minutes"},
+			want: []string{"connected, but its commands look out of date"}, not: "since"},
 		"commands refused, 3 minutes off": {status: Status{RunnerID: "r1", LastContact: ago(20 * time.Second), Trouble: trouble(troubleNotCurrent, "x"),
 			Clock: &Clock{Ahead: -200, At: now}},
 			want: []string{"clock is 3 minutes behind", "new work has stopped because of the clock"}, not: "5 minutes"},
+		// The clock that would date these is the one that is wrong.
+		"refused for the clock": {status: Status{RunnerID: "r1", LastContact: ago(7 * time.Minute), Trouble: refused("clock_skew", "x"),
+			Clock: &Clock{Ahead: 420, At: now}},
+			want: []string{"refused: this Mac's clock is 7 minutes ahead of the control plane", "allowed; " + setClock + ". Its tasks pause"}, not: "since"},
+		"refused for the clock, no last contact": {status: Status{RunnerID: "r1", LastContact: ago(7 * time.Minute), Trouble: refused("clock_skew", "x")},
+			want: []string{"refused: this Mac's clock is wrong"}, not: "last contact"},
+		"not running, clock was refused": {status: Status{RunnerID: "r1", LastContact: ago(7 * time.Minute), Trouble: refused("clock_skew", "x")}, stopped: true,
+			want: []string{"not checked, because the runner is not running: run factory runner start"}, not: "last contact"},
 		"commands refused, stale": {status: Status{RunnerID: "r1", LastContact: ago(6 * time.Minute), Trouble: trouble(troubleNotCurrent, "x")},
 			want: []string{"no contact is recorded for 6 minutes", "again in 30 seconds"}, not: "connected"},
 		"commands refused, no contact": {status: Status{RunnerID: "r1", Trouble: trouble(troubleNotCurrent, "x")},
@@ -169,6 +177,42 @@ func TestStatusIsRefreshed(t *testing.T) {
 	eventually(t, "connected", func() bool { return readStatus(dir).Connected })
 	first := readStatus(dir).LastContact
 	eventually(t, "a later contact is recorded", func() bool { return readStatus(dir).LastContact.After(first) })
+}
+
+// Syncs are held for 25 seconds, so each must count: what the file says would
+// else be that much older than the truth.
+func TestStatusIsWrittenAfterEverySync(t *testing.T) {
+	_, dir, _ := enrolled(t)
+	o := quick(dir, &tasks{}, &logs{})
+	o.statusEvery = defaultStatusEvery
+	r := newRecorder(o, "r1")
+	for since, want := range map[time.Duration]bool{4 * time.Second: false, 6 * time.Second: true} {
+		contact := time.Now().Add(-since)
+		r.written = contact
+		r.update(func(s *Status) { s.LastContact = contact })
+		if got := readStatus(dir).LastContact.Equal(contact); got != want {
+			t.Errorf("%s after the last write: written = %v", since, got)
+		}
+	}
+}
+
+// A changed clock is written at once, and the contact it came with must not wait
+// for the write after that.
+func TestClockIsWrittenWithItsContact(t *testing.T) {
+	s, dir, _ := enrolled(t)
+	off := -4 * time.Minute
+	s.hook = dated(&off, "")
+	o := quick(dir, &tasks{}, &logs{})
+	o.statusEvery = time.Hour
+	linked(t, o)
+	eventually(t, "connected", func() bool { return readStatus(dir).Connected })
+	s.mu.Lock()
+	off = 4 * time.Minute
+	s.mu.Unlock()
+	eventually(t, "the change is written", func() bool { return readStatus(dir).Clock.Ahead < 0 })
+	if got := readStatus(dir); got.LastContact.Before(got.Clock.At) {
+		t.Errorf("last contact %s before the clock was measured", got.Clock.At.Sub(got.LastContact))
+	}
 }
 
 func TestLinkWorksWithoutItsStatusFile(t *testing.T) {
