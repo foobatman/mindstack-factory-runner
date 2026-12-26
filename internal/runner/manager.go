@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/foobatman/mindstack-factory-runner/internal/claude"
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/internal/redact"
 	"github.com/foobatman/mindstack-factory-runner/internal/sandbox"
@@ -42,6 +43,7 @@ type Manager struct {
 	tasks       map[string]*Task
 	active      map[string]*run
 	paused      time.Time // Claude usage limit
+	leaseEnd    time.Time // the control plane's tasks may run until then
 	draining    bool
 	ctx         context.Context
 	wg          sync.WaitGroup
@@ -52,10 +54,14 @@ type Manager struct {
 type run struct {
 	cancel   context.CancelFunc
 	interupt chan struct{}
-	stop     sync.Once
-	stopped  bool
+	once     sync.Once
+	stopped  bool          // by its owner: nothing more to do
+	paused   bool          // the lease ran out: the input goes round again
 	wake     chan struct{} // an answer or follow-up arrived
 }
+
+// interrupt ends the turn under way, or booting.
+func (r *run) interrupt() { r.once.Do(func() { close(r.interupt) }) }
 
 // New loads saved tasks. Tasks that were running when the runner last exited
 // go back to the queue and resume from their saved conversation.
@@ -116,7 +122,7 @@ func (m *Manager) HandleRemote(c *protocol.Command) error { return m.handle(c, t
 
 func (m *Manager) handle(c *protocol.Command, remote bool) error {
 	if err := c.Validate(); err != nil {
-		return err
+		return &protocol.CommandError{Code: protocol.AckRefusedCommand, Err: err}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -125,10 +131,10 @@ func (m *Manager) handle(c *protocol.Command, remote bool) error {
 	t := m.tasks[c.TaskID]
 	if t != nil {
 		if remote && !t.Remote {
-			return fmt.Errorf("task %q was started on this Mac", t.ID)
+			return protocol.Refuse(protocol.AckNotYours, "task %q was started on this Mac", t.ID)
 		}
 		if remote && t.RunnerID != c.RunnerID {
-			return fmt.Errorf("task %q belongs to an earlier enrollment of this Mac", t.ID)
+			return protocol.Refuse(protocol.AckNotYours, "task %q belongs to an earlier enrollment of this Mac", t.ID)
 		}
 		if c.ID != "" && slices.Contains(t.Applied, c.ID) {
 			return nil
@@ -176,7 +182,7 @@ func (m *Manager) applyLocked(c *protocol.Command, remote bool) error {
 		return m.startLocked(c, t, remote)
 	}
 	if t == nil {
-		return fmt.Errorf("no task %q", c.TaskID)
+		return protocol.Refuse(protocol.AckNoTask, "no task %q", c.TaskID)
 	}
 	r := m.active[t.ID]
 	switch c.Type {
@@ -185,9 +191,9 @@ func (m *Manager) applyLocked(c *protocol.Command, remote bool) error {
 		// The control plane answers with an answer command only: its message
 		// may have been sent before the question was seen.
 		if q := t.Question; q != nil && !remote {
-			answers := map[string]string{}
+			answers := map[string][]string{}
 			for _, x := range q.Questions {
-				answers[x.Question] = c.Prompt
+				answers[x.ID] = []string{c.Prompt}
 			}
 			return m.answerLocked(t, q.ID, answers)
 		}
@@ -203,7 +209,8 @@ func (m *Manager) applyLocked(c *protocol.Command, remote bool) error {
 		t.State, t.Pending, t.Current, t.Question = Stopped, nil, nil, nil
 		m.emitLocked(t, protocol.Event{Type: protocol.EventStopped, Text: c.Reason})
 		if r != nil {
-			r.stop.Do(func() { r.stopped = true; close(r.interupt) })
+			r.stopped = true
+			r.interrupt()
 			wake(r)
 		}
 	case protocol.DeleteTask:
@@ -239,14 +246,14 @@ func (m *Manager) startLocked(c *protocol.Command, existing *Task, remote bool) 
 	}
 	switch {
 	case existing != nil:
-		return fmt.Errorf("task %q already exists", c.TaskID)
+		return protocol.Refuse(protocol.AckTaskExists, "task %q already exists", c.TaskID)
 	case m.draining:
-		return errors.New("runner is draining")
+		return protocol.Refuse(protocol.AckDraining, "runner is draining")
 	case !cfg.RepoApproved(c.Repo):
-		return fmt.Errorf("repo %s is not approved on this Mac (factory runner repo add %s)", c.Repo, c.Repo)
+		return protocol.Refuse(protocol.AckRepoNotApproved, "repo %s is not approved on this Mac (factory runner repo add %s)", c.Repo, c.Repo)
 	}
 	if _, err := sandbox.NetworkFor(c.Profile); err != nil || c.Profile == "login" {
-		return fmt.Errorf("network profile %q is not allowed for tasks", c.Profile)
+		return protocol.Refuse(protocol.AckBadProfile, "network profile %q is not allowed for tasks", c.Profile)
 	}
 	queued := 0
 	for _, t := range m.tasks {
@@ -255,7 +262,7 @@ func (m *Manager) startLocked(c *protocol.Command, existing *Task, remote bool) 
 		}
 	}
 	if queued >= config.MaxQueued {
-		return errors.New("queue is full")
+		return protocol.Refuse(protocol.AckQueueFull, "queue is full")
 	}
 	t := &Task{ID: c.TaskID, Repo: c.Repo, Branch: c.Branch, Profile: c.Profile, Created: time.Now(),
 		Pending: []Input{{Text: c.Prompt, Context: c.Context}}}
@@ -276,37 +283,42 @@ func (m *Manager) startLocked(c *protocol.Command, existing *Task, remote bool) 
 	return m.saveLocked(t)
 }
 
-// answerLocked accepts one complete round of answers, once. The caller holds m.mu.
-func (m *Manager) answerLocked(t *Task, id string, answers map[string]string) error {
+// answerLocked accepts one complete round of answers, by question ID, once. The caller holds m.mu.
+func (m *Manager) answerLocked(t *Task, id string, answers map[string][]string) error {
 	q := t.Question
 	if q == nil || q.ID != id {
-		return errors.New("that question is not open (already answered?)")
+		return protocol.Refuse(protocol.AckQuestionClosed, "that question is not open (already answered?)")
 	}
-	// An answer may be keyed by the question as it was sent in the event,
-	// which is shortened if the round is large.
+	if len(answers) > len(q.Questions) {
+		return protocol.Refuse(protocol.AckBadAnswer, "%d answers to %d questions", len(answers), len(q.Questions))
+	}
+	// An option may come back as it was sent in the event, which is shortened
+	// if the round is large.
 	sent := shorten(q.Questions)
-	full := map[string]string{}
+	full := map[string][]string{}
 	for i, x := range q.Questions {
-		a, ok := answers[x.Question]
-		if !ok {
-			a, ok = answers[sent[i].Question]
+		given := answers[x.ID]
+		if len(given) == 0 {
+			return protocol.Refuse(protocol.AckBadAnswer, "missing an answer to question %s", x.ID)
 		}
-		if !ok {
-			return fmt.Errorf("missing an answer to %q", x.Question)
+		if len(given) > 1 && !x.MultiSelect {
+			return protocol.Refuse(protocol.AckBadAnswer, "question %s takes one answer, not %d", x.ID, len(given))
 		}
-		if redact.New().String(a) != a {
-			return errors.New("the answer looks like a password or key; do not share secrets this way")
-		}
-		for j, o := range sent[i].Options {
-			if a == o.Label {
-				a = x.Options[j].Label
-				break
+		for _, a := range given {
+			if a == "" {
+				return protocol.Refuse(protocol.AckBadAnswer, "an answer to question %s is empty", x.ID)
 			}
+			if redact.New().String(a) != a {
+				return protocol.Refuse(protocol.AckSecretInAnswer, "the answer looks like a password or key; do not share secrets this way")
+			}
+			if j := slices.IndexFunc(sent[i].Options, func(o protocol.Option) bool { return o.Label == a }); j >= 0 {
+				a = x.Options[j].Label
+			}
+			full[x.ID] = append(full[x.ID], a)
 		}
-		full[x.Question] = a
 	}
 	t.Question = nil
-	t.Pending = append([]Input{{QuestionID: id, Answers: full}}, t.Pending...)
+	t.Pending = append([]Input{{QuestionID: id, Answers: claude.Answers(q.Questions, full)}}, t.Pending...)
 	if r := m.active[t.ID]; r != nil {
 		wake(r)
 	} else {
@@ -329,11 +341,12 @@ func (m *Manager) queueLocked(t *Task) {
 	t.State, t.Queued = Queued, time.Now()
 }
 
-// Tick starts queued work; call it periodically so that memory and usage-limit
-// pauses are rechecked.
+// Tick pauses tasks whose lease has run out and starts queued work; call it
+// periodically so that leases, memory and usage-limit pauses are rechecked.
 func (m *Manager) Tick() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pauseLocked()
 	m.scheduleLocked()
 }
 
@@ -351,7 +364,7 @@ func (m *Manager) scheduleLocked() {
 	var queue []*Task
 	for _, t := range m.tasks {
 		// A task whose last run has not finished cleaning up is left alone.
-		if t.State == Queued && m.active[t.ID] == nil {
+		if t.State == Queued && m.active[t.ID] == nil && !m.pausedLocked(t) {
 			queue = append(queue, t)
 		}
 	}

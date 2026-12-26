@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -146,18 +147,26 @@ type line struct {
 	Message        *struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
-	Result            string  `json:"result"`
-	IsError           bool    `json:"is_error"`
-	StopReason        string  `json:"stop_reason"`
-	TotalCostUSD      float64 `json:"total_cost_usd"`
-	PermissionDenials []any   `json:"permission_denials"`
-	Deferred          *struct {
-		ID    string `json:"id"`
-		Name  string `json:"name"`
-		Input struct {
-			Questions []protocol.Question `json:"questions"`
-		} `json:"input"`
-	} `json:"deferred_tool_use"`
+	Result            string    `json:"result"`
+	IsError           bool      `json:"is_error"`
+	StopReason        string    `json:"stop_reason"`
+	TotalCostUSD      float64   `json:"total_cost_usd"`
+	PermissionDenials []any     `json:"permission_denials"`
+	Deferred          *deferred `json:"deferred_tool_use"`
+}
+
+// deferred is a paused tool call, in the AskUserQuestion tool's own format.
+type deferred struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Input struct {
+		Questions []struct {
+			Question    string            `json:"question"`
+			Header      string            `json:"header"`
+			Options     []protocol.Option `json:"options"`
+			MultiSelect bool              `json:"multiSelect"`
+		} `json:"questions"`
+	} `json:"input"`
 }
 
 var (
@@ -212,12 +221,12 @@ func (t *Turn) result(l line) {
 	switch {
 	case l.StopReason == "tool_deferred":
 		d := l.Deferred
-		if d == nil || d.Name != "AskUserQuestion" || !toolIDRe.MatchString(d.ID) || !validQuestions(d.Input.Questions) {
+		if d == nil || d.Name != "AskUserQuestion" || !toolIDRe.MatchString(d.ID) || !validQuestions(d.questions()) {
 			t.Outcome = Failed
 			t.Text = "Claude paused in a way the runner does not support"
 			return
 		}
-		t.Outcome, t.QuestionID, t.Questions = Asked, d.ID, d.Input.Questions
+		t.Outcome, t.QuestionID, t.Questions = Asked, d.ID, d.questions()
 	case l.IsError && limitRe.MatchString(l.Result):
 		t.Outcome = UsageLimit
 		if m := epochRe.FindStringSubmatch(l.Result); m != nil {
@@ -236,13 +245,42 @@ func (t *Turn) result(l line) {
 	}
 }
 
+// questions converts the tool's input. It gives each question an ID, because
+// Claude may ask two with the same text.
+func (d *deferred) questions() []protocol.Question {
+	var out []protocol.Question
+	for i, q := range d.Input.Questions {
+		out = append(out, protocol.Question{ID: strconv.Itoa(i + 1), Question: q.Question, Header: q.Header,
+			Options: q.Options, MultiSelect: q.MultiSelect})
+	}
+	return out
+}
+
+// Answers turns answers keyed by question ID into what the AskUserQuestion tool
+// takes: one string for each question text. Questions with the same text share
+// one, so their answers are joined.
+func Answers(questions []protocol.Question, answers map[string][]string) map[string]string {
+	byText := map[string][]string{}
+	for _, q := range questions {
+		a := strings.Join(answers[q.ID], ", ")
+		if !slices.Contains(byText[q.Question], a) {
+			byText[q.Question] = append(byText[q.Question], a)
+		}
+	}
+	out := map[string]string{}
+	for text, a := range byText {
+		out[text] = strings.Join(a, "; ")
+	}
+	return out
+}
+
 // validQuestions bounds what a question from the guest may look like.
 func validQuestions(q []protocol.Question) bool {
-	if len(q) == 0 || len(q) > 4 {
+	if len(q) == 0 || len(q) > protocol.MaxQuestions {
 		return false
 	}
 	for _, x := range q {
-		if x.Question == "" || len(x.Question) > 2000 || len(x.Options) > 4 {
+		if x.Question == "" || len(x.Question) > 2000 || len(x.Options) > protocol.MaxOptions {
 			return false
 		}
 	}

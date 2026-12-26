@@ -100,7 +100,7 @@ func (m *Manager) lastEvent(id string) (n int) {
 
 // shorten returns a round of questions small enough to send, with the same
 // number of questions and options. It depends only on the round, so the runner
-// can tell which question an answer to the shortened text belongs to.
+// can tell which option a shortened label stands for.
 func shorten(q []protocol.Question) []protocol.Question {
 	out := q
 	for limit := 4096; limit >= 16; limit /= 2 {
@@ -111,8 +111,8 @@ func shorten(q []protocol.Question) []protocol.Question {
 		for i := range out {
 			x := &out[i]
 			x.Header = cut(x.Header, limit)
-			// Numbered, so that two long texts with the same start stay distinct:
-			// they are what answers are matched on.
+			// Numbered, so that two long texts with the same start stay distinct,
+			// for people and, for labels, for matching the answer.
 			if len(x.Question) > limit {
 				x.Question = fmt.Sprintf("%s… [%d]", cut(x.Question, limit), i+1)
 			}

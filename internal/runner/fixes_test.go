@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -20,6 +21,7 @@ func asks(t *testing.T, q []protocol.Question) func(*fake, sandbox.ExecSpec) (in
 	if err != nil {
 		t.Fatal(err)
 	}
+	b = bytes.ReplaceAll(b, []byte(`"multi_select"`), []byte(`"multiSelect"`)) // as Claude writes it
 	return func(f *fake, e sandbox.ExecSpec) (int, error) {
 		f.mu.Lock()
 		_, answered := f.files["/run/factory/answers/toolu_1.json"]
@@ -257,15 +259,15 @@ func TestLargeQuestionStillArrives(t *testing.T) {
 		t.Fatalf("event is %d bytes", len(b))
 	}
 	// Answer as the control plane would, from what it was sent.
-	answers := map[string]string{}
+	answers := map[string][]string{}
 	for _, q := range e.Questions {
 		if len(q.Options) != 4 {
 			t.Fatalf("%d options", len(q.Options))
 		}
-		answers[q.Question] = q.Options[1].Label
+		answers[q.ID] = []string{q.Options[1].Label}
 	}
 	if len(answers) != 4 {
-		t.Fatalf("shortened questions are not distinct: %d", len(answers))
+		t.Fatalf("questions without an id of their own: %d", len(answers))
 	}
 	err = m.HandleRemote(&protocol.Command{ID: "cmd-2", RunnerID: "r1", Type: protocol.Answer, TaskID: "t1", QuestionID: "toolu_1", Answers: answers})
 	if err != nil {

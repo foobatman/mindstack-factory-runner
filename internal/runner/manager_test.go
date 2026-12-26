@@ -90,6 +90,7 @@ func setup(t *testing.T, f *fake, hold time.Duration) *Manager {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cancel(); m.Wait() })
+	m.Renew(time.Now(), time.Hour) // as if just synced
 	return m
 }
 
@@ -169,7 +170,7 @@ func asksOnce(f *fake, e sandbox.ExecSpec) (int, error) {
 }
 
 func answer(a string) *protocol.Command {
-	return &protocol.Command{Type: protocol.Answer, TaskID: "t1", QuestionID: "toolu_1", Answers: map[string]string{"Which?": a}}
+	return &protocol.Command{Type: protocol.Answer, TaskID: "t1", QuestionID: "toolu_1", Answers: map[string][]string{"1": {a}}}
 }
 
 // Both a quick answer (same microVM) and a late one (new microVM) resume.

@@ -59,6 +59,40 @@ func (m *Manager) Report(runnerID string) (free, limit int, live []protocol.Live
 	return max(0, min(free, room)), limit, live
 }
 
+// Renew records a completed sync that was sent at the given time: the control
+// plane's tasks may run until length after it.
+//
+// The clock must be the monotonic one that time.Now carries: it stands still
+// while the Mac sleeps, so waking up does not pause everything.
+func (m *Manager) Renew(sent time.Time, length time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.leaseEnd = sent.Add(length)
+	m.scheduleLocked()
+}
+
+// pausedLocked reports whether a task must wait because the control plane that
+// sent it has not been heard from: it may have given the task to someone else.
+// The caller holds m.mu.
+func (m *Manager) pausedLocked(t *Task) bool { return t.Remote && !time.Now().Before(m.leaseEnd) }
+
+// pauseLocked interrupts the turns of tasks whose lease has run out. Their input
+// goes back to the queue: see finishTurn. A task that is waiting for its owner
+// does nothing, so it is left alone. The caller holds m.mu.
+func (m *Manager) pauseLocked() {
+	for id, r := range m.active {
+		t := m.tasks[id]
+		if t == nil || t.State != Running || r.stopped || r.paused || !m.pausedLocked(t) {
+			continue
+		}
+		r.paused = true
+		r.interrupt()
+		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning,
+			Text: "paused: this Mac has lost touch with the control plane. It goes on when they are connected again"})
+		m.saveLocked(t)
+	}
+}
+
 // Unsent returns the next events the control plane of the enrollment runnerID
 // has not saved, for one task at a time. It returns no events when there is
 // nothing to send.

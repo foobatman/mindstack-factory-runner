@@ -55,15 +55,18 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 		if t := m.tasks[id]; t != nil {
 			// Input that arrived while the machine was shutting down.
 			late := t.State == Idle || t.State == Waiting || t.State == Stopped
-			if t.State == Running || (late && t.Question == nil && len(t.Pending) > 0) {
+			switch more := t.Question == nil && len(t.Pending) > 0; {
+			case more && (late || t.State == Running):
 				m.queueLocked(t)
+			case t.State == Running: // cut short just after its last input was done
+				t.State = Idle
 			}
 			m.saveLocked(t)
 		}
 		m.scheduleLocked()
 	}()
 
-	// A stop must also interrupt booting.
+	// A stop or a pause must also interrupt booting.
 	boot, cancelBoot := context.WithCancel(ctx)
 	defer cancelBoot()
 	go func() {
@@ -82,7 +85,7 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 	fail := func(err error) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		if t := m.tasks[id]; t != nil && !r.stopped && ctx.Err() == nil {
+		if t := m.tasks[id]; t != nil && !r.stopped && !r.paused && ctx.Err() == nil {
 			m.failLocked(t, err.Error())
 		}
 	}
@@ -151,6 +154,11 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 				return
 			}
 		}
+		// The run ends here and the task goes back to the queue.
+		if r.paused || m.pausedLocked(t) {
+			m.mu.Unlock()
+			return
+		}
 		in := t.Pending[0]
 		t.Pending = t.Pending[1:]
 		t.Current = &in // saved until the result is, in case the runner dies
@@ -193,6 +201,13 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 	}
 	cost := max(0, turn.CostUSD-t.CostUSD)
 	t.CostUSD = max(t.CostUSD, turn.CostUSD)
+	// Interrupted for want of a lease, which is not the task's fault. A turn that
+	// got to its result all the same is not run again.
+	if r.paused && (err != nil || turn.Outcome == claude.Failed) {
+		requeue()
+		m.queueLocked(t)
+		return false
+	}
 	if turn.Denials > 0 {
 		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: fmt.Sprintf("%d actions were refused", turn.Denials)})
 	}
@@ -213,6 +228,9 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 		}
 		// Messages sent during the run wait until the question is answered.
 		t.State = Waiting
+		if r.paused { // this run can take no more turns
+			return false
+		}
 		return m.waitLocked(ctx, r, t)
 	case claude.UsageLimit:
 		m.paused = turn.LimitReset

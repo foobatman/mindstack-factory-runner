@@ -2,6 +2,8 @@
 package runner
 
 import (
+	"encoding/json"
+	"strconv"
 	"time"
 
 	"github.com/foobatman/mindstack-factory-runner/protocol"
@@ -22,10 +24,11 @@ const (
 
 // Input is something waiting to be given to Claude.
 type Input struct {
-	Text       string            `json:"text,omitempty"`
-	Context    []protocol.Quote  `json:"context,omitempty"`
-	QuestionID string            `json:"question_id,omitempty"`
-	Answers    map[string]string `json:"answers,omitempty"`
+	Text       string           `json:"text,omitempty"`
+	Context    []protocol.Quote `json:"context,omitempty"`
+	QuestionID string           `json:"question_id,omitempty"`
+	// Answers is what the answer file will hold: see claude.Answers.
+	Answers map[string]string `json:"answers,omitempty"`
 }
 
 // Question is an unanswered round.
@@ -33,6 +36,29 @@ type Question struct {
 	ID        string              `json:"id"`
 	Questions []protocol.Question `json:"questions"`
 	Asked     time.Time           `json:"asked"`
+}
+
+// UnmarshalJSON also reads what v0.1.2 saved: questions without an ID, and
+// "multiSelect" for "multi_select". Such a question may still be waiting.
+func (q *Question) UnmarshalJSON(b []byte) error {
+	type plain Question
+	if err := json.Unmarshal(b, (*plain)(q)); err != nil {
+		return err
+	}
+	var old struct {
+		Questions []struct {
+			MultiSelect bool `json:"multiSelect"`
+		} `json:"questions"`
+	}
+	if err := json.Unmarshal(b, &old); err != nil {
+		return err
+	}
+	for i := range q.Questions {
+		if x := &q.Questions[i]; x.ID == "" {
+			x.ID, x.MultiSelect = strconv.Itoa(i+1), x.MultiSelect || old.Questions[i].MultiSelect
+		}
+	}
+	return nil
 }
 
 // Task is the durable record. The microVM is disposable; this, the task volume

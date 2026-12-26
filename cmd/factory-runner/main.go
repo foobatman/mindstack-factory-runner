@@ -426,7 +426,7 @@ func watch(ctx context.Context, dir config.Dir, id string) error {
 				last = e.N
 				fmt.Printf("%s %-9s %s\n", e.Time.Local().Format(time.TimeOnly), e.Type, plain(e.Text))
 				if e.Type == protocol.EventQuestion {
-					printQuestions(e.Questions)
+					printQuestions(os.Stdout, e.Questions)
 					fmt.Println("answer with: factory runner task answer", id)
 				}
 			}
@@ -440,11 +440,11 @@ func watch(ctx context.Context, dir config.Dir, id string) error {
 	}
 }
 
-func printQuestions(qs []protocol.Question) {
+func printQuestions(out io.Writer, qs []protocol.Question) {
 	for _, q := range qs {
-		fmt.Println("\n" + plain(q.Question))
+		fmt.Fprintln(out, "\n"+plain(q.Question))
 		for i, o := range q.Options {
-			fmt.Printf("  %d. %s  %s\n", i+1, plain(o.Label), plain(o.Description))
+			fmt.Fprintf(out, "  %d. %s  %s\n", i+1, plain(o.Label), plain(o.Description))
 		}
 	}
 }
@@ -459,19 +459,70 @@ func answer(ctx context.Context, dir config.Dir, id string) error {
 	if t.Question == nil {
 		return errors.New("no question is open")
 	}
-	in := bufio.NewReader(os.Stdin)
-	answers := map[string]string{}
-	for _, q := range t.Question.Questions {
-		printQuestions([]protocol.Question{q})
-		fmt.Print("number, or your own answer: ")
-		s, err := in.ReadString('\n')
-		if s = strings.TrimSpace(s); s == "" {
-			return errors.Join(errors.New("no answer"), err)
-		}
-		if n, err := strconv.Atoi(s); err == nil && n >= 1 && n <= len(q.Options) {
-			s = q.Options[n-1].Label
-		}
-		answers[q.Question] = s
+	answers, err := askRound(os.Stdin, os.Stdout, t.Question.Questions)
+	if err != nil {
+		return err
 	}
 	return send(ctx, dir, &protocol.Command{Type: protocol.Answer, TaskID: id, QuestionID: t.Question.ID, Answers: answers})
+}
+
+// askRound asks each question of a round and returns the answers by question ID.
+func askRound(r io.Reader, out io.Writer, questions []protocol.Question) (map[string][]string, error) {
+	in := bufio.NewReader(r)
+	answers := map[string][]string{}
+	for _, q := range questions {
+		printQuestions(out, []protocol.Question{q})
+		prompt := "number, or your own answer: "
+		if q.MultiSelect {
+			prompt = "you can choose several: numbers such as 1,3, or your own answer: "
+		}
+		for answers[q.ID] == nil {
+			fmt.Fprint(out, prompt)
+			typed, readErr := in.ReadString('\n')
+			if typed = strings.TrimSpace(typed); typed == "" {
+				return nil, errors.Join(errors.New("no answer"), readErr)
+			}
+			a, err := readAnswer(q, typed)
+			if err != nil {
+				if readErr != nil { // nobody is there to try again
+					return nil, err
+				}
+				fmt.Fprintln(out, err)
+				continue
+			}
+			answers[q.ID] = a
+		}
+	}
+	return answers, nil
+}
+
+// readAnswer turns what was typed into the labels of the options it names, or
+// leaves it as the owner's own words.
+func readAnswer(q protocol.Question, typed string) ([]string, error) {
+	parts := []string{typed}
+	if q.MultiSelect {
+		parts = strings.Split(typed, ",")
+	}
+	var numbers []int
+	for _, p := range parts {
+		n, err := strconv.Atoi(strings.TrimSpace(p))
+		if err != nil {
+			return []string{typed}, nil
+		}
+		numbers = append(numbers, n)
+	}
+	var labels []string
+	for _, n := range numbers {
+		switch {
+		case n >= 1 && n <= len(q.Options):
+			if l := q.Options[n-1].Label; !slices.Contains(labels, l) {
+				labels = append(labels, l)
+			}
+		case len(numbers) == 1:
+			return []string{typed}, nil // "how many?" can be answered with a number
+		default:
+			return nil, fmt.Errorf("there is no option %d", n)
+		}
+	}
+	return labels, nil
 }
