@@ -124,9 +124,9 @@ decision: run it only when asked, never for a commit or a pull request.
 | Path | Holds |
 | --- | --- |
 | `protocol/` | Messages shared with the control plane, signing and replay checks |
-| `cmd/factory-runner/` | The command line: setup, the runner process, task commands |
+| `cmd/factory-runner/` | The command line (`commands.go` lists every command): setup, the runner process, task commands |
 | `internal/runner/` | Task states, queue, slots, turns, traces |
-| `internal/uplink/` | The link to the control plane: enrollment, sync and events |
+| `internal/uplink/` | The link to the control plane: enrollment, sync, events and what `status` shows of them |
 | `internal/claude/` | How Claude Code is launched and its output read |
 | `internal/sandbox/` | The microVM interface and network allowlist; `msb/` is the only code that imports microsandbox |
 | `internal/image/` | Files baked into the guest image |

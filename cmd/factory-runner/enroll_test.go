@@ -101,7 +101,7 @@ func TestEnrollConfirmsFirst(t *testing.T) {
 	for _, typed := range []string{"n\n", "\n", "", "yep\n"} {
 		dir, cp := freshMac(t)
 		c, out := typing(typed)
-		if err := enroll(context.Background(), dir, []string{"-url", cp.url, "CODE"}, c); err == nil {
+		if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, c); err == nil {
 			t.Errorf("%q: no error", typed)
 		}
 		if cp.called() != "" || isEnrolled(t, dir) {
@@ -112,7 +112,7 @@ func TestEnrollConfirmsFirst(t *testing.T) {
 	for _, typed := range []string{"y\n", "Yes\n"} {
 		dir, cp := freshMac(t)
 		c, out := typing(typed)
-		if err := enroll(context.Background(), dir, []string{"-url", cp.url, "CODE"}, c); err != nil || !isEnrolled(t, dir) {
+		if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, c); err != nil || !isEnrolled(t, dir) {
 			t.Fatalf("%q: %v", typed, err)
 		}
 		after := out.String()[strings.Index(out.String(), "[y/N]"):]
@@ -128,7 +128,7 @@ func TestEnrollFlags(t *testing.T) {
 	} {
 		dir, cp := freshMac(t)
 		var out bytes.Buffer
-		if err := enroll(context.Background(), dir, args(cp.url), console{in: strings.NewReader(""), out: &out}); err != nil || !isEnrolled(t, dir) {
+		if err := run(context.Background(), append([]string{"enroll"}, args(cp.url)...), console{in: strings.NewReader(""), out: &out}); err != nil || !isEnrolled(t, dir) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -137,14 +137,14 @@ func TestEnrollFlags(t *testing.T) {
 func TestWithoutATerminalNothingIsSent(t *testing.T) {
 	dir, cp := freshMac(t)
 	nobody := console{in: strings.NewReader("y\n"), out: &bytes.Buffer{}}
-	if err := enroll(context.Background(), dir, []string{"-url", cp.url, "CODE"}, nobody); err == nil || !strings.Contains(err.Error(), "-yes") {
+	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, nobody); err == nil || !strings.Contains(err.Error(), "-yes") {
 		t.Errorf("enroll: %v", err)
 	}
 	if cp.called() != "" {
 		t.Errorf("sent %s", cp.called())
 	}
 	connect(t, dir, cp)
-	if err := unenroll(context.Background(), dir, nil, nobody); err == nil || !strings.Contains(err.Error(), "-yes") {
+	if err := run(context.Background(), []string{"unenroll"}, nobody); err == nil || !strings.Contains(err.Error(), "-yes") {
 		t.Errorf("unenroll: %v", err)
 	}
 	if cp.called() != protocol.PathEnroll || !isEnrolled(t, dir) {
@@ -162,10 +162,10 @@ func connect(t *testing.T, dir config.Dir, cp *controlPlane) {
 func TestHelpDoesNothingElse(t *testing.T) {
 	dir, cp := freshMac(t)
 	connect(t, dir, cp)
-	for name, run := range map[string]func(context.Context, config.Dir, []string, console) error{"enroll": enroll, "unenroll": unenroll} {
+	for _, name := range []string{"enroll", "unenroll"} {
 		for _, args := range [][]string{{"-h"}, {"--help"}, {"-yes", "-h"}} {
 			c, out := typing("y\n")
-			if err := run(context.Background(), dir, args, c); err != nil {
+			if err := run(context.Background(), append([]string{name}, args...), c); err != nil {
 				t.Errorf("%s %v: %v", name, args, err)
 			}
 			has(t, out.String(), "usage: factory runner "+name, "-yes")
@@ -196,7 +196,7 @@ func TestUnenroll(t *testing.T) {
 		saveTask(t, dir, task)
 	}
 	c, out := typing("n\n")
-	if err := unenroll(context.Background(), dir, nil, c); err == nil || !isEnrolled(t, dir) {
+	if err := run(context.Background(), []string{"unenroll"}, c); err == nil || !isEnrolled(t, dir) {
 		t.Fatalf("said no: %v", err)
 	}
 	has(t, out.String(), cp.url, "is-running", "is-queued", "is-waiting", "[y/N]")
@@ -204,14 +204,14 @@ func TestUnenroll(t *testing.T) {
 		t.Errorf("names tasks it will not stop:\n%s", out)
 	}
 	c, _ = typing("y\n")
-	if err := unenroll(context.Background(), dir, nil, c); err != nil || isEnrolled(t, dir) {
+	if err := run(context.Background(), []string{"unenroll"}, c); err != nil || isEnrolled(t, dir) {
 		t.Fatalf("said yes: %v", err)
 	}
 	if cp.called() != protocol.PathEnroll+" "+protocol.PathUnenroll {
 		t.Errorf("calls: %s", cp.called())
 	}
 	c, out = typing("")
-	if err := unenroll(context.Background(), dir, nil, c); err != nil {
+	if err := run(context.Background(), []string{"unenroll"}, c); err != nil {
 		t.Error(err)
 	}
 	has(t, out.String(), "not enrolled")
@@ -222,7 +222,7 @@ func TestUnenrollWithoutTheServer(t *testing.T) {
 	connect(t, dir, cp)
 	cp.broken = true
 	c, out := typing("")
-	if err := unenroll(context.Background(), dir, []string{"-yes"}, c); err != nil || isEnrolled(t, dir) {
+	if err := run(context.Background(), []string{"unenroll", "-yes"}, c); err != nil || isEnrolled(t, dir) {
 		t.Fatalf("still enrolled: %v", err)
 	}
 	has(t, out.String(), "revoke", "r1", "502")
@@ -233,7 +233,7 @@ func TestUnenrollOnACopiedMac(t *testing.T) {
 	connect(t, dir, cp)
 	copyFromAnotherMac(t, dir)
 	c, out := typing("")
-	if err := unenroll(context.Background(), dir, []string{"-yes"}, c); err != nil || isEnrolled(t, dir) {
+	if err := run(context.Background(), []string{"unenroll", "-yes"}, c); err != nil || isEnrolled(t, dir) {
 		t.Fatalf("still enrolled: %v", err)
 	}
 	if cp.called() != protocol.PathEnroll {
@@ -288,7 +288,7 @@ func TestUnenrollWhenACopyCannotBeRuledOut(t *testing.T) {
 	}
 	if id["machine"] != nil {
 		c, out := typing("n\n")
-		unenroll(context.Background(), dir, nil, c)
+		run(context.Background(), []string{"unenroll"}, c)
 		if strings.Contains(out.String(), warning) {
 			t.Errorf("warned on a Mac that is known:\n%s", out)
 		}
@@ -298,7 +298,7 @@ func TestUnenrollWhenACopyCannotBeRuledOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, out := typing("n\n")
-	unenroll(context.Background(), dir, nil, c)
+	run(context.Background(), []string{"unenroll"}, c)
 	before, _, asked := strings.Cut(out.String(), "Disconnect?")
 	if !asked {
 		t.Fatalf("did not ask:\n%s", out)
@@ -308,13 +308,13 @@ func TestUnenrollWhenACopyCannotBeRuledOut(t *testing.T) {
 
 // /dev/null looks like a terminal, but nobody answers there.
 func TestEndOfInputSuggestsYes(t *testing.T) {
-	dir, cp := freshMac(t)
+	_, cp := freshMac(t)
 	c, _ := typing("")
-	if err := enroll(context.Background(), dir, []string{"-url", cp.url, "CODE"}, c); err == nil || !strings.Contains(err.Error(), "-yes") {
+	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, c); err == nil || !strings.Contains(err.Error(), "-yes") {
 		t.Errorf("%v", err)
 	}
 	c, _ = typing("n\n")
-	if err := enroll(context.Background(), dir, []string{"-url", cp.url, "CODE"}, c); err == nil || strings.Contains(err.Error(), "-yes") {
+	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, c); err == nil || strings.Contains(err.Error(), "-yes") {
 		t.Errorf("after a no: %v", err)
 	}
 }
@@ -338,7 +338,7 @@ func TestStatusAfterTheControlPlaneDisconnects(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 	c, out := typing("")
-	if err := unenroll(context.Background(), dir, nil, c); err != nil {
+	if err := run(context.Background(), []string{"unenroll"}, c); err != nil {
 		t.Fatal(err)
 	}
 	has(t, out.String(), "already disconnected")

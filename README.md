@@ -85,6 +85,12 @@ with Homebrew. Then:
 ./factory runner logs -f
 ```
 
+`-h` after any command explains it and does nothing else. Options may come before
+or after the other arguments. A prompt may begin with a dash: after the
+repository, only an argument that is exactly an option (`-profile node`,
+`-profile=node`, `-h`) is read as one. Put `--` before a prompt that is just that:
+`task start you/repo -- -h`.
+
 Everything is kept in `~/.mindstack-factory`. Each task's conversation and events
 are under `traces/<task id>/`. They contain your code, so keep FileVault on.
 

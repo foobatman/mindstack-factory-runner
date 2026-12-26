@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -211,7 +210,7 @@ func setupSteps(ctx context.Context, dir config.Dir) (running bool, err error) {
 				fmt.Println("that is not an owner/name")
 				continue
 			}
-			if err := repo(dir, []string{"add", s}); err != nil {
+			if err := addRepo(dir, s); err != nil {
 				return running, err
 			}
 			cfg.Repos = append(cfg.Repos, s)
@@ -236,7 +235,7 @@ func setupSteps(ctx context.Context, dir config.Dir) (running bool, err error) {
 	}
 
 	step("Isolation checks")
-	return running, verify(ctx, dir, []string{"-repo", cfg.Repos[0]})
+	return running, verify(ctx, dir, cfg.Repos[0])
 }
 
 var cellarRe = regexp.MustCompile(`/Cellar/(factory-runner(?:-latest)?)/`)
@@ -308,22 +307,17 @@ func status(ctx context.Context, dir config.Dir) error {
 	}
 	fmt.Print(link)
 	fmt.Println("tasks:")
-	return task(ctx, dir, []string{"list"})
+	return listTasks(dir, os.Stdout)
 }
 
 // logs prints the end of the runner's log, and follows it with -f.
-func logs(ctx context.Context, dir config.Dir, args []string) error {
-	flags := flag.NewFlagSet("logs", flag.ContinueOnError)
-	follow := flags.Bool("f", false, "keep printing new lines")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
+func logs(ctx context.Context, dir config.Dir, follow bool) error {
 	path := dir.Path("logs", "runner.log")
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return errors.New("no log yet: the runner has not started")
 	}
 	argv := []string{"-n", "50", path}
-	if *follow {
+	if follow {
 		argv = append([]string{"-F"}, argv...)
 	}
 	cmd := exec.CommandContext(ctx, "tail", argv...)

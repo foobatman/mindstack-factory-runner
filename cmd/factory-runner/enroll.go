@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -60,44 +59,10 @@ func (c console) confirm(ctx context.Context, question string) error {
 	return errors.New("nothing was done")
 }
 
-// parse reads flags wherever they are among the arguments and returns the rest.
-// done means help was asked for and shown.
-func (c console) parse(flags *flag.FlagSet, usage string, args []string) (rest []string, done bool, err error) {
-	flags.SetOutput(c.out)
-	flags.Usage = func() {
-		fmt.Fprintln(c.out, "usage: "+usage)
-		flags.PrintDefaults()
-	}
-	for {
-		err := flags.Parse(args)
-		if errors.Is(err, flag.ErrHelp) {
-			return nil, true, nil
-		}
-		if err != nil {
-			return nil, false, err
-		}
-		if flags.NArg() == 0 {
-			return rest, false, nil
-		}
-		rest, args = append(rest, flags.Arg(0)), flags.Args()[1:]
-	}
-}
-
 // enroll connects this Mac to a control plane with a one-time code. The control
 // plane can then send tasks, but only for the repositories approved here.
-func enroll(ctx context.Context, dir config.Dir, args []string, c console) error {
-	const usage = "factory runner enroll [-url URL] [-yes] <code>"
-	flags := flag.NewFlagSet("enroll", flag.ContinueOnError)
-	address := flags.String("url", defaultControlPlane, "control plane address")
-	yes := flags.Bool("yes", false, "connect without asking")
-	codes, done, err := c.parse(flags, usage, args)
-	if err != nil || done {
-		return err
-	}
-	if len(codes) != 1 {
-		return errors.New("usage: " + usage)
-	}
-	base, err := uplink.CheckURL(*address)
+func enroll(ctx context.Context, dir config.Dir, address, code string, yes bool, c console) error {
+	base, err := uplink.CheckURL(address)
 	if err != nil {
 		return err
 	}
@@ -123,12 +88,12 @@ Approved repositories: %s
 Once connected, it can have Claude work on the approved repositories, with this
 Mac's Claude sign-in and GitHub token. It receives progress, questions and results.
 `, base, plain(repos))
-	if !*yes {
+	if !yes {
 		if err := c.confirm(ctx, "Connect?"); err != nil {
 			return err
 		}
 	}
-	e, err := uplink.Enroll(ctx, dir, base, codes[0], version)
+	e, err := uplink.Enroll(ctx, dir, base, code, version)
 	if err != nil {
 		return err
 	}
@@ -144,17 +109,7 @@ Mac's Claude sign-in and GitHub token. It receives progress, questions and resul
 }
 
 // unenroll disconnects this Mac and has the control plane stop trusting it.
-func unenroll(ctx context.Context, dir config.Dir, args []string, c console) error {
-	const usage = "factory runner unenroll [-yes]"
-	flags := flag.NewFlagSet("unenroll", flag.ContinueOnError)
-	yes := flags.Bool("yes", false, "disconnect without asking")
-	rest, done, err := c.parse(flags, usage, args)
-	if err != nil || done {
-		return err
-	}
-	if len(rest) > 0 {
-		return errors.New("usage: " + usage)
-	}
+func unenroll(ctx context.Context, dir config.Dir, yes bool, c console) error {
 	id, loadErr := uplink.Load(dir)
 	if id == nil && loadErr == nil {
 		if len(uplink.Describe(dir, nil, false, time.Now())) > 0 {
@@ -188,7 +143,7 @@ func unenroll(ctx context.Context, dir config.Dir, args []string, c console) err
 			}
 		}
 	}
-	if !*yes {
+	if !yes {
 		if err := c.confirm(ctx, "Disconnect?"); err != nil {
 			return err
 		}
