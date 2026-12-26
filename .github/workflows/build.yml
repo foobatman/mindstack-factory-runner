@@ -71,6 +71,12 @@ jobs:
       # Safe to run again: a release that exists is kept as it is, and the tap
       # gets the checksum of what was published.
       - run: |
+          # gh would quietly reuse a tag that someone made on another commit.
+          tagged=$(git ls-remote origin "refs/tags/$VERSION" | cut -f1)
+          if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::$VERSION already exists on $tagged"
+            exit 1
+          fi
           gh release view "$VERSION" >/dev/null 2>&1 ||
             gh release create "$VERSION" dist/* --target "$GITHUB_SHA" --title "$VERSION" --prerelease --generate-notes
           gh release download "$VERSION" --pattern SHA256SUMS --dir published
