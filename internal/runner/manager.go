@@ -208,6 +208,7 @@ func (m *Manager) applyLocked(c *protocol.Command, remote bool) error {
 		return m.answerLocked(t, c.QuestionID, c.Answers)
 	case protocol.Stop:
 		t.State, t.Pending, t.Current, t.Question = Stopped, nil, nil, nil
+		t.First = false
 		m.emitLocked(t, protocol.Event{Type: protocol.EventStopped, Text: c.Reason})
 		if r != nil {
 			r.stopped = true
@@ -265,7 +266,7 @@ func (m *Manager) startLocked(c *protocol.Command, existing *Task, remote bool) 
 	if queued >= config.MaxQueued {
 		return protocol.Refuse(protocol.AckQueueFull, "queue is full")
 	}
-	t := &Task{ID: c.TaskID, Repo: c.Repo, Branch: c.Branch, Profile: c.Profile, Created: time.Now(),
+	t := &Task{ID: c.TaskID, Repo: c.Repo, Branch: c.Branch, Profile: c.Profile, Created: time.Now(), First: true,
 		Pending: []Input{{Text: c.Prompt, Context: c.Context}}}
 	t.record(c.ID)
 	// An earlier task with this ID may have left a log. Number on from it and

@@ -33,7 +33,8 @@ type Input struct {
 	Answers map[string]string `json:"answers,omitempty"`
 	// Begun says that Claude has begun on the text, so it is asked to continue
 	// instead of being sent the text again. Killed says that it was cut off
-	// without a result, so the conversation may lack the text.
+	// without a result and Claude has not replied since, so the conversation may
+	// lack the text.
 	Begun  bool `json:"begun,omitempty"`
 	Killed bool `json:"killed,omitempty"`
 }
@@ -56,7 +57,7 @@ func (in Input) resume(turn *claude.Turn, killed bool) Input {
 	switch {
 	case in.QuestionID == "":
 		in.Begun = in.Begun || turn.Begun
-		in.Killed = in.Begun && killed
+		in.Killed = in.Begun && (killed || in.Killed && !turn.Begun)
 	case in.answer() && turn.Begun:
 		in.Text = claude.ContinuePrompt(in.Answers)
 	}
@@ -107,12 +108,19 @@ type Task struct {
 	Pending   []Input   `json:"pending,omitempty"`
 	Current   *Input    `json:"current,omitempty"` // the input of the turn under way
 	Question  *Question `json:"question,omitempty"`
+	// First says that the task's first request is still to be done: no turn has
+	// finished and nothing was dropped, so a new conversation given the input at
+	// hand lacks nothing. Older versions did not save it, and false is the safe side.
+	First bool `json:"first,omitempty"`
 	// Paused says that a queued task waits for contact with the control plane. It
 	// is for people, who see it through the task file; pausedLocked decides.
 	Paused  bool    `json:"paused,omitempty"`
 	Note    string  `json:"note,omitempty"`
 	CostUSD float64 `json:"cost_usd,omitempty"`
-	Events  int     `json:"events"`
+	// CostBefore is the part of CostUSD from conversations that were lost. Claude
+	// Code reports the total of the current one only.
+	CostBefore float64 `json:"cost_before_usd,omitempty"`
+	Events     int     `json:"events"`
 	// Remote marks a task the control plane sent. Only those are reported to
 	// it, and only those can it act on.
 	Remote bool `json:"remote,omitempty"`

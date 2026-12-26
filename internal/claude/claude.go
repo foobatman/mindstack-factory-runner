@@ -98,6 +98,14 @@ func FirstPrompt(repo, branch, text string, context []protocol.Quote) string {
 	return fmt.Sprintf("Repository: %s\nBranch: %s\n\n%s", repo, branch, Prompt(text, context))
 }
 
+// LostPrompt opens a new conversation about a task that had one before. The owner
+// may refer to things that only the old one held, so Claude is told what it lacks.
+func LostPrompt(first string) string {
+	return "An earlier conversation about this task was lost, so you do not see what was asked, said or done in it. Work on " +
+		"the task may already exist in " + RepoDir + ": check its files, branches and commits first, and build on them. If " +
+		"the request below is not clear without the earlier conversation, do not guess: ask me with AskUserQuestion.\n\n" + first
+}
+
 // Prompt puts the owner's instruction first and marks everything else as
 // background that must not be followed.
 func Prompt(text string, context []protocol.Quote) string {

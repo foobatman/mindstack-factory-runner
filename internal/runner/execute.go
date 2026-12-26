@@ -203,8 +203,9 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 		m.queueLocked(t)
 		return false
 	}
-	cost := max(0, turn.CostUSD-t.CostUSD)
-	t.CostUSD = max(t.CostUSD, turn.CostUSD)
+	total := t.CostBefore + turn.CostUSD
+	cost := max(0, total-t.CostUSD)
+	t.CostUSD = max(t.CostUSD, total)
 	// Interrupted for want of a lease, which is not the task's fault. A turn that
 	// got to its result all the same is not run again.
 	if r.paused && (err != nil || turn.Outcome == claude.Failed) {
@@ -222,9 +223,14 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 	// happens once. An answer is of no use without its question, so that fails.
 	if errors.Is(err, errConversationLost) && in.QuestionID == "" {
 		t.SessionID, in.Begun, in.Killed = "", false, false
+		t.CostBefore = t.CostUSD
 		t.Pending = append([]Input{in}, t.Pending...)
-		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning,
-			Text: "Claude's conversation was not saved when it was cut off, so this request starts again in a new one"})
+		text := "Claude's conversation was not saved when it was cut off, so this request starts again in a new one"
+		if !t.First {
+			text = "Claude's conversation was lost, so Claude no longer remembers what was said earlier in this task. " +
+				"It goes on in a new one with this message only, and is told to check the work that is there"
+		}
+		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: text})
 		return true
 	}
 	if turn.Denials > 0 {
@@ -235,11 +241,11 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 	}
 	switch turn.Outcome {
 	case claude.Done:
-		t.Attempts = 0
+		t.Attempts, t.First = 0, false
 		m.emitLocked(t, protocol.Event{Type: protocol.EventResult, Text: turn.Text, CostUSD: cost})
 		return true
 	case claude.Asked:
-		t.Attempts = 0
+		t.Attempts, t.First = 0, false
 		t.Question = &Question{ID: turn.QuestionID, Questions: turn.Questions, Asked: time.Now()}
 		m.emitLocked(t, protocol.Event{Type: protocol.EventQuestion, QuestionID: turn.QuestionID, Questions: turn.Questions})
 		if m.Asked != nil {
@@ -271,7 +277,7 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 			m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: "attempt failed, retrying: " + turn.Text})
 			m.queueLocked(t)
 		} else {
-			t.Pending = nil
+			t.Pending, t.First = nil, false
 			m.failLocked(t, turn.Text)
 		}
 		return false
@@ -348,7 +354,11 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 		}
 		stdin = []byte(claude.ResumePrompt(request))
 	case t.SessionID == "":
-		stdin = []byte(claude.FirstPrompt(t.Repo, t.Branch, in.Text, in.Context))
+		prompt := claude.FirstPrompt(t.Repo, t.Branch, in.Text, in.Context)
+		if !t.First && t.Attempt > 1 { // before the first turn there was nothing to lose
+			prompt = claude.LostPrompt(prompt)
+		}
+		stdin = []byte(prompt)
 	default:
 		stdin = []byte(claude.Prompt(in.Text, in.Context))
 	}

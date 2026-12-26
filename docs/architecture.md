@@ -168,6 +168,16 @@ prompt says that this was only the interruption, that the step may have taken
 effect in part and its state must be checked, and that what was installed or
 started is gone, because the microVM is new.
 
+A new conversation is given the input at hand only. That is enough while it is the
+task's first request. Once a turn has finished or an input was dropped (by a stop,
+or because the attempts ran out), it may be just "retry". Then the prompt starts
+with a note (`claude.LostPrompt`): an earlier conversation was lost, work may exist
+in `/task/work/repo`, and Claude should ask if the request is not clear. The warning
+to the owner says that Claude no longer remembers what was said earlier. The task
+file records which it is (`first`); a file from an older version does not, and
+counts as the second case if a turn has run. The task's cost goes on from what the
+lost conversation cost.
+
 ## Questions
 
 Claude calls `AskUserQuestion`. The hook in `guest.py` finds no answer and
