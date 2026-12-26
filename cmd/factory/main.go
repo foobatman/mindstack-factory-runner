@@ -36,6 +36,7 @@ var version = "dev"
 const usage = `factory: run Claude Code tasks in disposable microVMs
 
 Set up, once:
+  factory setup                    does all of the steps below that are still missing
   factory image build              build the microVM image (10 to 20 minutes)
   factory login                    sign in to Claude
   factory repo add <owner/name>    approve a repository
@@ -46,6 +47,10 @@ Set up, once:
 
 Run:
   factory run                      the runner; leave it open in its own terminal
+  brew services start factory-runner
+                                   or keep it in the background (Homebrew install)
+  factory status                   whether it is running, and its tasks
+  factory logs [-f]                what it has been doing
 
 In another terminal:
   factory task start [-profile node|python|go] <owner/name> "<what to do>"
@@ -83,7 +88,18 @@ func dispatch(ctx context.Context, args []string) error {
 	rest := args[1:]
 	switch args[0] {
 	case "run":
-		return serve(ctx, dir)
+		flags := flag.NewFlagSet("run", flag.ContinueOnError)
+		wait := flags.Bool("wait", false, "wait for setup to finish instead of exiting")
+		if err := flags.Parse(rest); err != nil {
+			return err
+		}
+		return serve(ctx, dir, *wait)
+	case "setup":
+		return setup(ctx, dir)
+	case "status":
+		return status(ctx, dir)
+	case "logs":
+		return logs(ctx, dir, rest)
 	case "task":
 		return task(ctx, dir, rest)
 	case "repo":
@@ -143,6 +159,8 @@ func repo(dir config.Dir, args []string) error {
 	return dir.Save(cfg)
 }
 
+var errNothingEntered = errors.New("nothing was entered")
+
 // saveSecret reads a secret without echoing it.
 func saveSecret(dir config.Dir, name, prompt string) error {
 	fmt.Print(prompt + ": ")
@@ -156,36 +174,37 @@ func saveSecret(dir config.Dir, name, prompt string) error {
 	defer stty("echo")
 	s, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if s = strings.TrimSpace(s); s == "" {
-		return errors.Join(errors.New("nothing was entered"), err)
+		return errors.Join(errNothingEntered, err)
 	}
 	return dir.SetSecret(name, s)
 }
 
 // serve runs the task manager and reads commands from the spool folder. It
 // opens no port.
-func serve(ctx context.Context, dir config.Dir) error {
-	lock, err := os.OpenFile(dir.Path("logs", "runner.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return errors.New("the runner is already running")
-	}
-	provider, err := msb.Setup(ctx, dir)
-	if err != nil {
-		return err
-	}
-	if !provider.HasImage(ctx) {
-		return errors.New("no microVM image yet: run factory image build")
-	}
-	logFile, err := os.OpenFile(dir.Path("logs", "runner.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+func serve(ctx context.Context, dir config.Dir, wait bool) error {
+	logFile, err := openLog(dir.Path("logs", "runner.log"), maxLog)
 	if err != nil {
 		return err
 	}
 	defer logFile.Close()
-	log := slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, logFile), nil))
-	mgr, err := runner.New(ctx, runner.Options{Dir: dir, Provider: provider, Log: log})
+	// A background service writes only the capped log; a terminal sees it too.
+	var out io.Writer = logFile
+	if !wait {
+		out = io.MultiWriter(os.Stderr, logFile)
+	}
+	log := slog.New(slog.NewTextHandler(out, nil))
+	lock, provider, err := ready(ctx, dir, wait, log)
+	if err != nil {
+		if wait && ctx.Err() != nil {
+			return nil // stopped while waiting
+		}
+		return err
+	}
+	defer lock.Close()
+	if err := os.WriteFile(dir.Path("logs", "runner.version"), []byte(version+"\n"), 0o600); err != nil {
+		return err
+	}
+	mgr, err := runner.New(ctx, runner.Options{Dir: dir, Provider: provider, Log: log, Asked: notifyQuestion(log)})
 	if err != nil {
 		return err
 	}
@@ -330,7 +349,7 @@ func task(ctx context.Context, dir config.Dir, args []string) error {
 		for _, e := range entries {
 			if id, ok := strings.CutSuffix(e.Name(), ".json"); ok {
 				if t, err := loadTask(dir, id); err == nil {
-					fmt.Printf("%s  %-8s %s  %s\n", t.ID, t.State, t.Repo, t.Note)
+					fmt.Println(taskLine(t))
 				}
 			}
 		}
@@ -347,6 +366,13 @@ func task(ctx context.Context, dir config.Dir, args []string) error {
 		return send(ctx, dir, &protocol.Command{Type: protocol.DeleteTask, TaskID: args[0]})
 	}
 	return errors.New("usage: factory task start|watch|send|answer|stop|list|delete")
+}
+
+// taskLine is one row of the task list. The note can carry text from the
+// guest, so it must not drive the terminal or look like more rows.
+func taskLine(t runner.Task) string {
+	note := strings.NewReplacer("\n", " ", "\t", " ").Replace(plain(t.Note))
+	return fmt.Sprintf("%s  %-8s %s  %s", t.ID, t.State, t.Repo, note)
 }
 
 // plain strips control characters, so text from Claude cannot drive the terminal.

@@ -78,21 +78,41 @@ own credentials. Never ask for them, type them or read them for the developer.
 | --- | --- | --- |
 | `make test` | Vet (including integration test files) and unit tests with the race detector | Every change |
 | `make build` | Builds `./factory` | Every change to `cmd/` or `internal/` |
+| `make check-mac` | What pull request CI cannot test, on a Mac | Before pushing to a pull request |
+| `make release` | Publishes `main` as a pre-release, from a Mac | Only when the developer asks |
 | `make integration` | Boots real microVMs and checks isolation | Any change to the sandbox, network, image, harness or a pinned version |
 | `./factory image build` | Rebuilds the guest image | After anything in `internal/image` changes |
 | `go test -run TestName ./internal/runner` | One test | While working |
+| `./factory status`, `./factory logs` | Whether a runner is up, and what it did | Before stopping one |
 
-Stop `factory run` before `make integration`: a starting runner removes every
-`mf-` microVM.
+Stop the runner before `make integration`: a starting runner removes every
+`mf-` microVM. It may be running in the background (`factory status`). Never
+stop a runner the developer is using without asking.
 
 GitHub Actions:
 
-- `test.yml`, on pull requests: `make test` and, on Linux with KVM,
-  `make integration`. It does not cover microVMs on Apple silicon.
-- `build.yml`, on every branch push: `make test` and `make dist` on an Apple
-  silicon Mac; the binary is kept with the run for 14 days. On `main` it also
-  runs `test.yml` and then publishes a release candidate, `v<VERSION>-rc.<run>`.
-  The number comes from the `VERSION` file.
+- `test.yml`, on pull requests and pushes to `main`: `make test` and, on Linux
+  with KVM, `make integration`. **CI is Linux only; there is no Mac runner, so do
+  not add one.** Merging publishes nothing.
+- `promote.yml`, started by hand: makes one of those builds the stable release
+  without rebuilding it, and updates the `factory-runner` formula. See [docs/homebrew.md](docs/homebrew.md).
+
+### Test on a Mac before pushing to a pull request
+
+Before every push to a pull request, run this on a Mac with Apple silicon:
+
+```sh
+make check-mac
+```
+
+It runs the unit and isolation tests, packs the release archive and installs it
+with Homebrew. It needs a built image and no runner running (ask before stopping
+a developer's), and it refuses while `factory-runner` is installed. If your
+session has no Mac, say plainly in the pull request that it was not run and that
+`make check-mac` must be.
+
+`make release` publishes `main` from a Mac. Publishing is the developer's
+decision: run it only when asked.
 
 ## 4. Layout
 
@@ -106,6 +126,7 @@ GitHub Actions:
 | `internal/image/` | Files baked into the guest image |
 | `internal/isolation/` | Isolation checks, used by `factory verify` and the integration tests |
 | `internal/config/` | The runner's folder, release limits, memory |
+| `packaging/` | Promotion, and `homebrew/`: formula generator and tap publishing |
 
 At run time everything lives in `~/.mindstack-factory`. `FACTORY_HOME` moves it;
 unit tests use that, and integration tests use whichever folder holds the image.

@@ -1,0 +1,32 @@
+name: promote
+# Started by hand. Makes a build that main already published the stable release,
+# without rebuilding it, and points the "factory-runner" Homebrew formula at it.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to promote, such as v0.1.42. Empty means the newest build."
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main'
+    # Holds HOMEBREW_TAP_TOKEN. Limit this environment to the main branch.
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # to change the release
+    steps:
+      - uses: actions/checkout@v4
+      - run: packaging/promote.sh "$VERSION"
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
