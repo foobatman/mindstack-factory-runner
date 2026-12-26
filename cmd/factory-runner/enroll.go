@@ -34,18 +34,23 @@ func terminal() console {
 // confirm asks a question that must be answered with yes. Anything else is an
 // error, and so is nobody being there to answer.
 func (c console) confirm(ctx context.Context, question string) error {
+	nobody := errors.New("nothing was done: this has to be confirmed in a terminal, or with -yes")
 	if !c.terminal {
-		return errors.New("nothing was done: this has to be confirmed in a terminal, or with -yes")
+		return nobody
 	}
 	fmt.Fprint(c.out, question+" [y/N] ")
 	typed := make(chan string, 1)
 	go func() {
 		s, _ := bufio.NewReader(c.in).ReadString('\n')
-		typed <- strings.ToLower(strings.TrimSpace(s))
+		typed <- s
 	}()
 	select {
 	case s := <-typed:
-		if s == "y" || s == "yes" {
+		if s == "" { // the input ended: /dev/null looks like a terminal too
+			fmt.Fprintln(c.out)
+			return nobody
+		}
+		if s = strings.ToLower(strings.TrimSpace(s)); s == "y" || s == "yes" {
 			return nil
 		}
 	case <-ctx.Done(): // Ctrl-C does not end the read
@@ -161,8 +166,11 @@ func unenroll(ctx context.Context, dir config.Dir, args []string, c console) err
 	} else {
 		copied = id.Copied()
 		fmt.Fprintf(c.out, "Control plane: %s, as %s\n", id.URL, id.RunnerID)
-		if copied {
+		switch {
+		case copied:
 			fmt.Fprintln(c.out, "This folder was copied from another Mac. That Mac stays connected; only this copy is disconnected.")
+		case id.MayBeCopied():
+			fmt.Fprintln(c.out, "This Mac cannot be told apart from a copy. If this folder was copied from or to another Mac, the other Mac is disconnected too.")
 		}
 		tasks, err := remoteTasks(dir, id.RunnerID)
 		if err != nil {

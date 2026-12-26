@@ -287,3 +287,23 @@ func TestUnenrollTellsTheServer(t *testing.T) {
 		})
 	}
 }
+
+func TestMayBeCopied(t *testing.T) {
+	for _, c := range []struct {
+		name, saved, now string
+		want             bool
+	}{
+		{"the same", "a", "a", false}, {"another", "a", "b", false},
+		{"unknown when it enrolled", "", "a", true}, {"unknown now", "a", "", true},
+	} {
+		id := &Identity{}
+		if c.saved != "" {
+			thisMac(t, c.saved, nil)
+			id.Machine = machineHash()
+		}
+		thisMac(t, c.now, nil)
+		if got := id.MayBeCopied(); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}

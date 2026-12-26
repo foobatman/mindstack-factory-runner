@@ -51,7 +51,9 @@ decoded strictly, everything else leniently.
   questions stay open and local tasks are not touched. The clock is Go's
   monotonic one, which stands still while the Mac sleeps. The runner gives up a
   held sync when its report changes, which does not renew the lease, so once a
-  third of the lease has gone by it lets one complete.
+  third of the lease has gone by it lets one complete. A call times out after 30
+  seconds, so that one lost reply does not cause a pause. A lease under 60 seconds
+  is treated as 60.
 - **One runner per enrollment.** Each runner process has a random `instance`. The
   newest takes over; one that was superseded is refused with `duplicate_runner`,
   stops its tasks, keeps the identity and stays quiet until it is restarted.

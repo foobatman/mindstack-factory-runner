@@ -120,7 +120,9 @@ with `factory runner task start` stay on your Mac.
 - **A new Mac.** Do not carry the enrollment over by copying
   `~/.mindstack-factory`: the copy will not connect, and `factory runner status`
   says so. Run `factory runner unenroll` on the copy, which leaves the first Mac
-  connected, then `enroll`.
+  connected, then `enroll`. Enrolling the new Mac replaces the old one if both
+  belong to the same person: the old one is disconnected and its tasks from the
+  control plane stop.
 - **The clock.** Keep it set automatically: the control plane refuses requests
   from a Mac whose clock is wrong, and the runner will not apply a command that
   looks expired.

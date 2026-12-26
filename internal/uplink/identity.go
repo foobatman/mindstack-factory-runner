@@ -55,6 +55,10 @@ type Identity struct {
 // a copy.
 func (id *Identity) Copied() bool { return id.Machine != "" && otherMachine(id.Machine, machineHash()) }
 
+// MayBeCopied reports that Copied cannot tell, because a hardware id could not
+// be read when this folder was enrolled or cannot be now.
+func (id *Identity) MayBeCopied() bool { return id.Machine == "" || machineHash() == "" }
+
 // otherMachine compares two results of machineHash, either of which may be
 // unknown.
 func otherMachine(a, b string) bool { return a != "" && b != "" && a != b }

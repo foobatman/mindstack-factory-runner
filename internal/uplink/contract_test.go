@@ -102,7 +102,7 @@ func TestSyncRenewsTheLease(t *testing.T) {
 		case 2:
 			refuse(w, protocol.CodeInternal)
 		case 3:
-			json.NewEncoder(w).Encode(protocol.SyncResponse{LeaseSeconds: 45})
+			json.NewEncoder(w).Encode(protocol.SyncResponse{LeaseSeconds: 75})
 		default:
 			json.NewEncoder(w).Encode(protocol.SyncResponse{LeaseSeconds: 1 << 60})
 		}
@@ -112,7 +112,7 @@ func TestSyncRenewsTheLease(t *testing.T) {
 	linked(t, quick(dir, f, &logs{}))
 	eventually(t, "three renewals", func() bool { return len(f.renewals()) >= 3 })
 	got := f.renewals()
-	if got[0].length != protocol.LeaseLength || got[1].length != 45*time.Second || got[2].length != time.Hour {
+	if got[0].length != protocol.LeaseLength || got[1].length != 75*time.Second || got[2].length != time.Hour {
 		t.Errorf("leases of %v, %v and %v", got[0].length, got[1].length, got[2].length)
 	}
 	// The control plane counts from the start of the call, so the runner must too.
@@ -156,7 +156,9 @@ func TestChangingReportDoesNotLoseTheLease(t *testing.T) {
 		json.NewEncoder(w).Encode(protocol.SyncResponse{LeaseSeconds: 1})
 		return true
 	}
-	linked(t, quick(dir, f, &logs{}))
+	o := quick(dir, f, &logs{})
+	o.minLease = time.Second
+	linked(t, o)
 	eventually(t, "four renewals", func() bool { return len(f.renewals()) >= 4 })
 	got := f.renewals()
 	for i := 1; i < len(got); i++ {
@@ -266,5 +268,61 @@ func TestRefusalsThatAreRetried(t *testing.T) {
 				t.Errorf("logged: %s", out)
 			}
 		})
+	}
+}
+
+// One reply that never comes must not lead to a pause: the next sync has to
+// complete before the lease that the one before it renewed has run out. The
+// times are the real ones, scaled down.
+func TestOneLostReplyDoesNotPause(t *testing.T) {
+	const scale = 30
+	s, dir, _ := enrolled(t)
+	calls := 0
+	s.hook = func(w http.ResponseWriter, path string, _ []byte) bool {
+		if path != protocol.PathSync {
+			return false
+		}
+		calls++
+		wait := serverHold / scale
+		if calls == 2 { // the reply is lost
+			wait = 2 * defaultTimeout / scale
+		}
+		s.mu.Unlock()
+		time.Sleep(wait)
+		s.mu.Lock()
+		json.NewEncoder(w).Encode(protocol.SyncResponse{})
+		return true
+	}
+	f := &tasks{}
+	o := quick(dir, f, &logs{})
+	o.timeout, o.backoff = defaultTimeout/scale, defaultBackoff/scale
+	linked(t, o)
+	eventually(t, "two renewals", func() bool { return len(f.renewals()) >= 2 })
+	got := f.renewals()
+	if gap, lease := got[1].at.Sub(got[0].sent), protocol.LeaseLength/scale; gap >= lease {
+		t.Errorf("renewed after %v, but the lease is %v", gap*scale, protocol.LeaseLength)
+	}
+}
+
+// A lease too short to be renewed in time would pause everything, all the time.
+func TestShortLeaseIsRaised(t *testing.T) {
+	s, dir, _ := enrolled(t)
+	s.hook = func(w http.ResponseWriter, path string, _ []byte) bool {
+		if path != protocol.PathSync {
+			return false
+		}
+		json.NewEncoder(w).Encode(protocol.SyncResponse{LeaseSeconds: 5})
+		return true
+	}
+	f, out := &tasks{}, &logs{}
+	linked(t, quick(dir, f, out))
+	eventually(t, "three renewals", func() bool { return len(f.renewals()) >= 3 })
+	for _, r := range f.renewals() {
+		if r.length != time.Minute {
+			t.Errorf("a lease of %v", r.length)
+		}
+	}
+	if n := strings.Count(out.String(), "lease"); n != 1 {
+		t.Errorf("logged %d times: %s", n, out)
 	}
 }

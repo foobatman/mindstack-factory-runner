@@ -14,6 +14,8 @@ func TestReadAnswer(t *testing.T) {
 	one := protocol.Question{ID: "1", Question: "Which?", Options: options}
 	many := one
 	many.MultiSelect = true
+	ports := protocol.Question{ID: "1", Question: "Which port?", Options: []protocol.Option{{Label: "80"}, {Label: "8080"}}}
+	open := protocol.Question{ID: "1", Question: "How many?"}
 	for _, c := range []struct {
 		name  string
 		q     protocol.Question
@@ -22,12 +24,24 @@ func TestReadAnswer(t *testing.T) {
 	}{
 		{"one number", one, "2", []string{"green"}},
 		{"own words", one, "purple, or 1,3", []string{"purple, or 1,3"}},
-		{"a number that is no option", one, "7", []string{"7"}},
-		{"one choice only", one, "1,3", []string{"1,3"}},
+		{"a number that is no option", one, "7", nil},
+		{"a number too large to read", one, "99999999999999999999", nil},
+		{"one choice only", one, "1,3", nil},
+		{"one choice only, with a space", one, "1 3", nil},
+		{"one choice, comma after it", one, "2,", []string{"green"}},
+		{"the same choice twice", one, "2,2", []string{"green"}},
+		{"an option that is a number", ports, "8080", []string{"8080"}},
+		{"no options to choose from", open, "7", []string{"7"}},
+		{"own words with a number", one, "7 of them", []string{"7 of them"}},
 		{"several numbers", many, "1,3", []string{"red", "blue"}},
 		{"spaces and repeats", many, " 3, 1 ,3 ", []string{"blue", "red"}},
 		{"several, own words", many, "red and pink", []string{"red and pink"}},
 		{"several, one out of range", many, "1,9", nil},
+		{"several, none", many, "0", nil},
+		{"empty parts", many, "1,3,", []string{"red", "blue"}},
+		{"more empty parts", many, ",1,, 3", []string{"red", "blue"}},
+		{"only commas", many, ", ,", nil},
+		{"spaces for commas", many, "1 3", []string{"red", "blue"}},
 	} {
 		got, err := readAnswer(c.q, c.typed)
 		if !slices.Equal(got, c.want) || (err != nil) != (c.want == nil) {

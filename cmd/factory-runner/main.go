@@ -497,32 +497,31 @@ func askRound(r io.Reader, out io.Writer, questions []protocol.Question) (map[st
 }
 
 // readAnswer turns what was typed into the labels of the options it names, or
-// leaves it as the owner's own words.
+// leaves it as the owner's own words. Nothing but numbers is meant as a choice,
+// so if it names none it is refused rather than sent as text.
 func readAnswer(q protocol.Question, typed string) ([]string, error) {
-	parts := []string{typed}
-	if q.MultiSelect {
-		parts = strings.Split(typed, ",")
-	}
-	var numbers []int
-	for _, p := range parts {
-		n, err := strconv.Atoi(strings.TrimSpace(p))
-		if err != nil {
-			return []string{typed}, nil
-		}
-		numbers = append(numbers, n)
+	if len(q.Options) == 0 || strings.Trim(typed, "0123456789, \t") != "" {
+		return []string{typed}, nil
 	}
 	var labels []string
-	for _, n := range numbers {
-		switch {
-		case n >= 1 && n <= len(q.Options):
-			if l := q.Options[n-1].Label; !slices.Contains(labels, l) {
-				labels = append(labels, l)
-			}
-		case len(numbers) == 1:
-			return []string{typed}, nil // "how many?" can be answered with a number
-		default:
-			return nil, fmt.Errorf("there is no option %d", n)
+	for _, p := range strings.FieldsFunc(typed, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > len(q.Options) {
+			// The label itself may be a number, such as a port.
+			n = 1 + slices.IndexFunc(q.Options, func(o protocol.Option) bool { return o.Label == p })
 		}
+		if n == 0 {
+			return nil, fmt.Errorf("there is no option %s; to answer with a number of your own, add a word to it", p)
+		}
+		if l := q.Options[n-1].Label; !slices.Contains(labels, l) {
+			labels = append(labels, l)
+		}
+	}
+	switch {
+	case len(labels) == 0:
+		return nil, errors.New("that names no option")
+	case len(labels) > 1 && !q.MultiSelect:
+		return nil, errors.New("this question takes one choice")
 	}
 	return labels, nil
 }

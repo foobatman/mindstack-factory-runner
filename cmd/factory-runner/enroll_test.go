@@ -275,3 +275,45 @@ func TestStatusShowsWhyItDoesNotConnect(t *testing.T) {
 	copyFromAnotherMac(t, dir)
 	has(t, line(), "this folder was copied from another Mac: run factory runner unenroll, then enroll")
 }
+
+func TestUnenrollWhenACopyCannotBeRuledOut(t *testing.T) {
+	const warning = "the other Mac is disconnected too"
+	dir, cp := freshMac(t)
+	connect(t, dir, cp)
+	path := dir.Path("config", "control-plane.json")
+	id := map[string]any{}
+	if err := config.ReadJSON(path, &id); err != nil {
+		t.Fatal(err)
+	}
+	if id["machine"] != nil {
+		c, out := typing("n\n")
+		unenroll(context.Background(), dir, nil, c)
+		if strings.Contains(out.String(), warning) {
+			t.Errorf("warned on a Mac that is known:\n%s", out)
+		}
+	}
+	delete(id, "machine") // its hardware id could not be read when it enrolled
+	if err := config.WriteJSON(path, id); err != nil {
+		t.Fatal(err)
+	}
+	c, out := typing("n\n")
+	unenroll(context.Background(), dir, nil, c)
+	before, _, asked := strings.Cut(out.String(), "Disconnect?")
+	if !asked {
+		t.Fatalf("did not ask:\n%s", out)
+	}
+	has(t, before, warning)
+}
+
+// /dev/null looks like a terminal, but nobody answers there.
+func TestEndOfInputSuggestsYes(t *testing.T) {
+	dir, cp := freshMac(t)
+	c, _ := typing("")
+	if err := enroll(context.Background(), dir, []string{"-url", cp.url, "CODE"}, c); err == nil || !strings.Contains(err.Error(), "-yes") {
+		t.Errorf("%v", err)
+	}
+	c, _ = typing("n\n")
+	if err := enroll(context.Background(), dir, []string{"-url", cp.url, "CODE"}, c); err == nil || strings.Contains(err.Error(), "-yes") {
+		t.Errorf("after a no: %v", err)
+	}
+}

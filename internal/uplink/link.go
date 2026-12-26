@@ -40,9 +40,10 @@ type Options struct {
 	// SignedIn reports whether a Claude sign-in is saved.
 	SignedIn func() bool
 
-	poll    time.Duration // how often to look for local changes
-	timeout time.Duration // longest one call may take
-	backoff time.Duration // first wait after an error
+	poll     time.Duration // how often to look for local changes
+	timeout  time.Duration // longest one call may take
+	backoff  time.Duration // first wait after an error
+	minLease time.Duration // shortest lease the server can ask for
 }
 
 // state is what must survive a restart: the last command applied, so it cannot
@@ -68,8 +69,24 @@ var (
 	errOutdated = errors.New("the report changed")
 )
 
-// maxLease bounds what the server can ask for.
-const maxLease = time.Hour
+const (
+	// serverHold is how long the control plane holds a sync with no news.
+	serverHold = 25 * time.Second
+	// defaultTimeout must leave room for a held call. It also has to keep
+	//
+	//	2*serverHold + defaultTimeout + defaultBackoff < protocol.LeaseLength
+	//
+	// The lease counts from when the last completed sync was sent. If the reply
+	// after that is lost, the lease has to last through that first hold, the
+	// timeout, the wait and one more hold, or one lost reply pauses every task.
+	defaultTimeout = 30 * time.Second
+	defaultBackoff = time.Second
+
+	// shortestLease and maxLease bound what the server can ask for. A lease that
+	// two held calls outlast would keep pausing tasks.
+	shortestLease = time.Minute
+	maxLease      = time.Hour
+)
 
 // Run keeps this Mac connected until ctx ends. It waits while the Mac is not
 // enrolled, so enrolling does not need a restart.
@@ -81,10 +98,13 @@ func Run(ctx context.Context, o Options) {
 		o.poll = 2 * time.Second // each look runs vm_stat on a Mac
 	}
 	if o.timeout == 0 {
-		o.timeout = 40 * time.Second // the server holds a sync for up to 25
+		o.timeout = defaultTimeout
 	}
 	if o.backoff == 0 {
-		o.backoff = time.Second
+		o.backoff = defaultBackoff
+	}
+	if o.minLease == 0 {
+		o.minLease = shortestLease
 	}
 	b := make([]byte, 16)
 	rand.Read(b)
@@ -150,6 +170,7 @@ type link struct {
 	state    state
 	instance string
 	lease    time.Duration
+	raised   bool      // the server asked for too short a lease, which was logged
 	synced   time.Time // when the last completed sync was sent; at first, now
 }
 
@@ -327,6 +348,13 @@ func (l *link) sync(ctx context.Context) error {
 	}
 	if out.LeaseSeconds > 0 {
 		l.lease = time.Duration(min(out.LeaseSeconds, int(maxLease/time.Second))) * time.Second
+		if l.lease < l.minLease {
+			l.lease = l.minLease
+			if !l.raised {
+				l.raised = true
+				l.Log.Warn("the control plane asked for too short a lease", "seconds", out.LeaseSeconds, "using", l.lease)
+			}
+		}
 	}
 	// Counted from the start of the call, as the server does. Told last, so that
 	// a command to stop a task comes before the task can go on.
