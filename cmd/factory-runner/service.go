@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -23,6 +22,7 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/internal/runner"
 	"github.com/foobatman/mindstack-factory-runner/internal/sandbox/msb"
+	"github.com/foobatman/mindstack-factory-runner/internal/uplink"
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
@@ -210,7 +210,7 @@ func setupSteps(ctx context.Context, dir config.Dir) (running bool, err error) {
 				fmt.Println("that is not an owner/name")
 				continue
 			}
-			if err := repo(dir, []string{"add", s}); err != nil {
+			if err := addRepo(dir, s); err != nil {
 				return running, err
 			}
 			cfg.Repos = append(cfg.Repos, s)
@@ -235,7 +235,7 @@ func setupSteps(ctx context.Context, dir config.Dir) (running bool, err error) {
 	}
 
 	step("Isolation checks")
-	return running, verify(ctx, dir, []string{"-repo", cfg.Repos[0]})
+	return running, verify(ctx, dir, cfg.Repos[0])
 }
 
 var cellarRe = regexp.MustCompile(`/Cellar/(factory-runner(?:-latest)?)/`)
@@ -274,16 +274,22 @@ func offerStart(ctx context.Context) error {
 	return cmd.Run()
 }
 
+// runnerVersion is the version of the runner that started last, or empty if it
+// did not record one.
+func runnerVersion(dir config.Dir) string {
+	b, _ := os.ReadFile(dir.Path("logs", "runner.version"))
+	return strings.TrimSpace(string(b))
+}
+
 // status says whether the runner is up, what is missing and what it is doing.
 func status(ctx context.Context, dir config.Dir) error {
-	switch running, _ := os.ReadFile(dir.Path("logs", "runner.version")); {
+	switch running := runnerVersion(dir); {
 	case !runnerRunning(dir):
 		fmt.Println("runner: not running")
-	case len(running) == 0: // a runner from before it recorded its version
+	case running == "": // a runner from before it recorded its version
 		fmt.Println("runner: running an older version: restart it")
-	case strings.TrimSpace(string(running)) != version:
-		fmt.Printf("runner: running an older or different version (%s, installed %s): restart it\n",
-			strings.TrimSpace(string(running)), version)
+	case running != version:
+		fmt.Printf("runner: running an older or different version (%s, installed %s): restart it\n", running, version)
 	default:
 		fmt.Println("runner: running", version)
 	}
@@ -301,28 +307,23 @@ func status(ctx context.Context, dir config.Dir) error {
 	} else {
 		fmt.Println("setup: complete")
 	}
-	link, err := connection(dir)
+	link, err := connection(dir, runnerRunning(dir), time.Now())
 	if err != nil {
 		return err
 	}
 	fmt.Print(link)
 	fmt.Println("tasks:")
-	return task(ctx, dir, []string{"list"})
+	return listTasks(dir, os.Stdout)
 }
 
 // logs prints the end of the runner's log, and follows it with -f.
-func logs(ctx context.Context, dir config.Dir, args []string) error {
-	flags := flag.NewFlagSet("logs", flag.ContinueOnError)
-	follow := flags.Bool("f", false, "keep printing new lines")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
+func logs(ctx context.Context, dir config.Dir, follow bool) error {
 	path := dir.Path("logs", "runner.log")
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return errors.New("no log yet: the runner has not started")
 	}
 	argv := []string{"-n", "50", path}
-	if *follow {
+	if follow {
 		argv = append([]string{"-F"}, argv...)
 	}
 	cmd := exec.CommandContext(ctx, "tail", argv...)
@@ -383,19 +384,40 @@ func (l *logFile) Write(p []byte) (int, error) {
 
 func (l *logFile) Close() error { return l.f.Close() }
 
-// notifyQuestion shows a Mac notification. The text is fixed: nothing from the
-// guest goes into the script.
+// notifyQuestion tells the owner that a task waits for an answer.
 func notifyQuestion(log *slog.Logger) func() {
+	return func() { notify(log, "Claude needs an answer. Run: factory runner status") }
+}
+
+// notifyAlert tells the owner that this Mac is not connected any more.
+func notifyAlert(log *slog.Logger) func(uplink.Alert) {
+	return func(a uplink.Alert) {
+		if text := alertText(a); text != "" {
+			notify(log, text)
+		}
+	}
+}
+
+func alertText(a uplink.Alert) string {
+	switch a {
+	case uplink.AlertRevoked:
+		return "The control plane disconnected this Mac. Run: factory runner status"
+	case uplink.AlertDuplicate:
+		return "Another runner took over this Mac's connection. Run: factory runner status"
+	}
+	return ""
+}
+
+// notify shows a Mac notification. The text must be one of the program's own:
+// it goes into a script, so nothing from the guest or a server may be in it.
+func notify(log *slog.Logger, text string) {
 	if runtime.GOOS != "darwin" {
-		return nil
+		return
 	}
-	return func() {
-		go func() {
-			err := exec.Command("/usr/bin/osascript", "-e",
-				`display notification "Claude needs an answer. Run: factory runner status" with title "factory"`).Run()
-			if err != nil {
-				log.Warn("could not show a notification", "error", err)
-			}
-		}()
-	}
+	go func() {
+		err := exec.Command("/usr/bin/osascript", "-e", `display notification "`+text+`" with title "factory"`).Run()
+		if err != nil {
+			log.Warn("could not show a notification", "error", err)
+		}
+	}()
 }

@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -27,7 +26,6 @@ import (
 
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/internal/runner"
-	"github.com/foobatman/mindstack-factory-runner/internal/sandbox/msb"
 	"github.com/foobatman/mindstack-factory-runner/internal/uplink"
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
@@ -40,8 +38,9 @@ const usage = `factory runner: run Claude Code tasks in disposable microVMs
 Set up, once:
   factory runner setup                    does all of the steps below that are still missing
   factory runner image build              build the microVM image (10 to 20 minutes)
-  factory runner login                    sign in to Claude
-  factory runner repo add <owner/name>    approve a repository
+  factory runner login                    sign in to Claude (factory runner logout deletes the sign-in)
+  factory runner repo add <owner/name>    approve a repository; see also:
+                                          factory runner repo list, factory runner repo remove
   factory runner github-token             save a token for private repos and pull requests
   factory runner enroll [-url URL] <code> connect this Mac to a control plane; it asks first (-yes: does not)
   factory runner unenroll                 disconnect it; it asks first (-yes: does not)
@@ -53,7 +52,7 @@ Run:
   factory runner start                    the runner; leave it open in its own terminal
   brew services start factory-runner
                                           or keep it in the background (Homebrew install)
-  factory runner status                   whether it is running, and its tasks
+  factory runner status                   whether it is running and connected, and its tasks
   factory runner logs [-f]                what it has been doing
 
 In another terminal:
@@ -64,107 +63,58 @@ In another terminal:
   factory runner task stop <id>
   factory runner task list
   factory runner task delete <id>         remove the clone and database; traces stay
+
+-h after any command explains it and does nothing else. Options may come before
+or after the other arguments. Text may begin with a dash; put -- before text that
+is just the name of an option.
 `
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := dispatch(ctx, os.Args[1:]); err != nil {
+	if err := run(ctx, os.Args[1:], terminal()); err != nil {
 		fmt.Fprintln(os.Stderr, "factory runner:", err)
 		os.Exit(1)
 	}
 }
 
-// dispatch runs one subcommand. With no arguments it prints the usage text.
-func dispatch(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		fmt.Print(usage)
+func logout(dir config.Dir) error {
+	err := os.Remove(dir.Path("secrets", runner.ClaudeToken))
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if args[0] == "version" {
-		fmt.Println(version)
-		return nil
-	}
-	dir, err := config.Open()
-	if err != nil {
-		return err
-	}
-	rest := args[1:]
-	switch args[0] {
-	case "start":
-		flags := flag.NewFlagSet("start", flag.ContinueOnError)
-		wait := flags.Bool("wait", false, "wait for setup to finish instead of exiting")
-		if err := flags.Parse(rest); err != nil {
-			return err
-		}
-		return serve(ctx, dir, *wait)
-	case "setup":
-		return setup(ctx, dir)
-	case "status":
-		return status(ctx, dir)
-	case "logs":
-		return logs(ctx, dir, rest)
-	case "task":
-		return task(ctx, dir, rest)
-	case "repo":
-		return repo(dir, rest)
-	case "enroll":
-		return enroll(ctx, dir, rest, terminal())
-	case "unenroll":
-		return unenroll(ctx, dir, rest, terminal())
-	case "github-token":
-		return saveSecret(dir, runner.GitHubToken, "Paste a fine-grained GitHub token limited to the repo (Contents and Pull requests: read and write)")
-	case "logout":
-		err := os.Remove(dir.Path("secrets", runner.ClaudeToken))
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
-	case "login":
-		return login(ctx, dir)
-	case "image":
-		if len(rest) != 1 || rest[0] != "build" {
-			return errors.New("usage: factory runner image build")
-		}
-		p, err := msb.Setup(ctx, dir)
-		if err != nil {
-			return err
-		}
-		return p.BuildImage(ctx, dir, os.Stdout)
-	case "verify":
-		return verify(ctx, dir, rest)
-	case "doctor":
-		return doctor(ctx, dir)
-	case "help", "-h", "--help":
-		fmt.Print(usage)
-		return nil
-	}
-	return fmt.Errorf("unknown command %q; run factory runner help", args[0])
+	return err
 }
 
-// repo edits the list of repositories the developer has approved. The runner
-// refuses tasks for any other repository, whoever sends them.
-func repo(dir config.Dir, args []string) error {
+// addRepo approves a repository. The runner refuses tasks for any other,
+// whoever sends them.
+func addRepo(dir config.Dir, name string) error {
+	if !protocol.ValidRepo(name) {
+		return fmt.Errorf("%q is not an owner/name", name)
+	}
+	cfg, err := dir.Load()
+	if err != nil || cfg.RepoApproved(name) {
+		return err
+	}
+	cfg.Repos = append(cfg.Repos, name)
+	return dir.Save(cfg)
+}
+
+func removeRepo(dir config.Dir, name string) error {
 	cfg, err := dir.Load()
 	if err != nil {
 		return err
 	}
-	switch {
-	case len(args) == 2 && args[0] == "add" && protocol.ValidRepo(args[1]):
-		if !cfg.RepoApproved(args[1]) {
-			cfg.Repos = append(cfg.Repos, args[1])
-		}
-	case len(args) == 2 && args[0] == "remove":
-		cfg.Repos = slices.DeleteFunc(cfg.Repos, func(r string) bool { return strings.EqualFold(r, args[1]) })
-	case len(args) == 1 && args[0] == "list":
-		for _, r := range cfg.Repos {
-			fmt.Println(r)
-		}
-		return nil
-	default:
-		return errors.New("usage: factory runner repo add|remove <owner/name>, or factory runner repo list")
-	}
+	cfg.Repos = slices.DeleteFunc(cfg.Repos, func(r string) bool { return strings.EqualFold(r, name) })
 	return dir.Save(cfg)
+}
+
+func listRepos(dir config.Dir, out io.Writer) error {
+	cfg, err := dir.Load()
+	for _, r := range cfg.Repos {
+		fmt.Fprintln(out, r)
+	}
+	return err
 }
 
 var errNothingEntered = errors.New("nothing was entered")
@@ -209,6 +159,7 @@ func serve(ctx context.Context, dir config.Dir, wait bool) error {
 		return err
 	}
 	defer lock.Close()
+	uplink.Starting(dir)
 	if err := os.WriteFile(dir.Path("logs", "runner.version"), []byte(version+"\n"), 0o600); err != nil {
 		return err
 	}
@@ -220,7 +171,7 @@ func serve(ctx context.Context, dir config.Dir, wait bool) error {
 	linked := make(chan struct{})
 	go func() {
 		defer close(linked)
-		uplink.Run(ctx, uplink.Options{Dir: dir, Tasks: mgr, Log: log, Version: version, SignedIn: func() bool {
+		uplink.Run(ctx, uplink.Options{Dir: dir, Tasks: mgr, Log: log, Version: version, Alert: notifyAlert(log), SignedIn: func() bool {
 			token, err := dir.Secret(runner.ClaudeToken)
 			return err == nil && token != ""
 		}})
@@ -333,62 +284,44 @@ func loadTask(dir config.Dir, id string) (runner.Task, error) {
 	return t, err
 }
 
-// task implements "factory runner task ...". Commands that change something go through
-// the running runner; list and watch only read its files.
-func task(ctx context.Context, dir config.Dir, args []string) error {
-	if len(args) == 0 {
-		return errors.New("usage: factory runner task start|watch|send|answer|stop|list|delete")
+// startTask has the running runner start a task.
+func startTask(ctx context.Context, dir config.Dir, repo, prompt, profile string, out io.Writer) error {
+	id := "t-" + randomHex(3)
+	c := &protocol.Command{Type: protocol.Start, TaskID: id, Repo: repo, Profile: profile, Prompt: prompt,
+		Branch: strings.TrimSuffix("factory/"+id+"-"+slug(prompt), "-")}
+	if err := send(ctx, dir, c); err != nil {
+		return err
 	}
-	verb, args := args[0], args[1:]
-	switch {
-	case verb == "start":
-		flags := flag.NewFlagSet("start", flag.ContinueOnError)
-		profile := flags.String("profile", "", "package registry to allow: node, python or go")
-		if err := flags.Parse(args); err != nil {
-			return err
-		}
-		if flags.NArg() != 2 {
-			return errors.New(`usage: factory runner task start [-profile node] <owner/name> "<what to do>"`)
-		}
-		id := "t-" + randomHex(3)
-		c := &protocol.Command{Type: protocol.Start, TaskID: id, Repo: flags.Arg(0), Profile: *profile, Prompt: flags.Arg(1),
-			Branch: strings.TrimSuffix("factory/"+id+"-"+slug(flags.Arg(1)), "-")}
-		if err := send(ctx, dir, c); err != nil {
-			return err
-		}
-		fmt.Println("started", id, "— follow it with: factory runner task watch", id)
-		return nil
-	case verb == "list":
-		entries, err := os.ReadDir(dir.Path("tasks"))
-		if err != nil {
-			return err
-		}
-		for _, e := range entries {
-			if id, ok := strings.CutSuffix(e.Name(), ".json"); ok {
-				if t, err := loadTask(dir, id); err == nil {
-					fmt.Println(taskLine(t))
+	fmt.Fprintln(out, "started", id, "— follow it with: factory runner task watch", id)
+	return nil
+}
+
+func listTasks(dir config.Dir, out io.Writer) error {
+	entries, err := os.ReadDir(dir.Path("tasks"))
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if id, ok := strings.CutSuffix(e.Name(), ".json"); ok {
+			if t, err := loadTask(dir, id); err == nil {
+				line := taskLine(t)
+				if t.State == runner.Waiting {
+					line += "Claude needs an answer: run factory runner task answer " + t.ID
 				}
+				fmt.Fprintln(out, line)
 			}
 		}
-		return nil
-	case verb == "watch" && len(args) == 1:
-		return watch(ctx, dir, args[0])
-	case verb == "send" && len(args) == 2:
-		return send(ctx, dir, &protocol.Command{Type: protocol.Message, TaskID: args[0], Prompt: args[1]})
-	case verb == "answer" && len(args) == 1:
-		return answer(ctx, dir, args[0])
-	case verb == "stop" && len(args) == 1:
-		return send(ctx, dir, &protocol.Command{Type: protocol.Stop, TaskID: args[0], Reason: "stopped by you"})
-	case verb == "delete" && len(args) == 1:
-		return send(ctx, dir, &protocol.Command{Type: protocol.DeleteTask, TaskID: args[0]})
 	}
-	return errors.New("usage: factory runner task start|watch|send|answer|stop|list|delete")
+	return nil
 }
 
 // taskLine is one row of the task list. The note can carry text from the
 // guest, so it must not drive the terminal or look like more rows.
 func taskLine(t runner.Task) string {
-	note := strings.NewReplacer("\n", " ", "\t", " ").Replace(plain(t.Note))
+	note := ""
+	if t.State == runner.Failed { // it stays in the record when the task goes on
+		note = strings.NewReplacer("\n", " ", "\t", " ").Replace(plain(t.Note))
+	}
 	return fmt.Sprintf("%s  %-8s %s  %s", t.ID, t.State, t.Repo, note)
 }
 

@@ -92,7 +92,7 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 
 	token, err := m.Dir.Secret(ClaudeToken)
 	if err == nil && token == "" {
-		err = errors.New("no Claude sign-in: run factory runner login")
+		err = errors.New("no Claude sign-in on the Mac: run factory runner login on it, then send the task a message to retry")
 	}
 	if err != nil {
 		fail(err)
@@ -252,7 +252,7 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 		return false
 	case claude.AuthError:
 		requeue()
-		m.failLocked(t, "Claude sign-in was refused: run factory runner login, then send a message to retry")
+		m.failLocked(t, "the Mac's Claude sign-in was refused: run factory runner login on it, then send the task a message to retry")
 		return false
 	default:
 		t.Attempts++
@@ -405,7 +405,7 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 	if leaked {
 		m.mu.Lock()
 		if live := m.tasks[t.ID]; live != nil {
-			m.emitLocked(live, protocol.Event{Type: protocol.EventWarning, Text: "A sign-in token appeared in Claude's output. Stop the runner and follow the leaked sign-in steps in the README."})
+			m.emitLocked(live, protocol.Event{Type: protocol.EventWarning, Text: "A sign-in token appeared in Claude's output. Stop the runner on the Mac and follow the leaked sign-in steps in its README."})
 		}
 		m.mu.Unlock()
 	}

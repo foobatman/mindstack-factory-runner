@@ -87,7 +87,7 @@ func TestControlPlaneCannotTouchLocalTasks(t *testing.T) {
 		{Type: protocol.Stop, TaskID: "mine"},
 		{Type: protocol.DeleteTask, TaskID: "mine"},
 	} {
-		if err := m.HandleRemote(c); err == nil || !strings.Contains(err.Error(), "started on this Mac") {
+		if err := m.HandleRemote(c); err == nil || !strings.Contains(err.Error(), "started on the Mac itself") {
 			t.Errorf("%s: %v", c.Type, err)
 		}
 	}
@@ -96,5 +96,30 @@ func TestControlPlaneCannotTouchLocalTasks(t *testing.T) {
 	}
 	if _, _, live := m.Report("r1"); len(live) != 0 {
 		t.Errorf("local task listed as live: %+v", live)
+	}
+}
+
+// A refusal is read at the control plane, where "this Mac" is another computer.
+func TestRefusalsAreRightInBothPlaces(t *testing.T) {
+	m := setup(t, &fake{claude: ok}, time.Second)
+	if err := m.Handle(start("mine")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.HandleRemote(remoteStart("t1")); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, m, "mine", Idle)
+	wait(t, m, "t1", Idle)
+	other := remoteStart("t2")
+	other.Repo = "o/other"
+	for want, c := range map[string]*protocol.Command{
+		"repo o/other is not approved on the Mac: run factory runner repo add o/other on it, then start the task again": other,
+		"started on the Mac itself":     {Type: protocol.Stop, TaskID: "mine"},
+		"earlier enrollment of the Mac": {Type: protocol.Stop, TaskID: "t1", RunnerID: "r2"},
+	} {
+		err := m.HandleRemote(c)
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "this Mac") {
+			t.Errorf("want %q, got %v", want, err)
+		}
 	}
 }

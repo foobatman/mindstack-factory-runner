@@ -131,10 +131,10 @@ func (m *Manager) handle(c *protocol.Command, remote bool) error {
 	t := m.tasks[c.TaskID]
 	if t != nil {
 		if remote && !t.Remote {
-			return protocol.Refuse(protocol.AckNotYours, "task %q was started on this Mac", t.ID)
+			return protocol.Refuse(protocol.AckNotYours, "task %q was started on the Mac itself, not by the control plane", t.ID)
 		}
 		if remote && t.RunnerID != c.RunnerID {
-			return protocol.Refuse(protocol.AckNotYours, "task %q belongs to an earlier enrollment of this Mac", t.ID)
+			return protocol.Refuse(protocol.AckNotYours, "task %q belongs to an earlier enrollment of the Mac", t.ID)
 		}
 		if c.ID != "" && slices.Contains(t.Applied, c.ID) {
 			return nil
@@ -250,7 +250,7 @@ func (m *Manager) startLocked(c *protocol.Command, existing *Task, remote bool) 
 	case m.draining:
 		return protocol.Refuse(protocol.AckDraining, "runner is draining")
 	case !cfg.RepoApproved(c.Repo):
-		return protocol.Refuse(protocol.AckRepoNotApproved, "repo %s is not approved on this Mac (factory runner repo add %s)", c.Repo, c.Repo)
+		return protocol.Refuse(protocol.AckRepoNotApproved, "repo %s is not approved on the Mac: run factory runner repo add %s on it, then start the task again", c.Repo, c.Repo)
 	}
 	if _, err := sandbox.NetworkFor(c.Profile); err != nil || c.Profile == "login" {
 		return protocol.Refuse(protocol.AckBadProfile, "network profile %q is not allowed for tasks", c.Profile)
