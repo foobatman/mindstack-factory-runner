@@ -26,15 +26,23 @@ const (
 // MaxClockSkew is how far a request's time may differ from the server's.
 const MaxClockSkew = 5 * time.Minute
 
+// What VerifyRequest refuses a request for. Both are an *Error, ready to send.
+var (
+	ErrBadSignature = &Error{Code: CodeBadSignature, Message: "the request signature is missing or wrong"}
+	ErrClockSkew    = &Error{Code: CodeClockSkew, Message: "the request time is too far from this server's clock"}
+)
+
 // requestDigest covers everything that changes what a request does, so a
-// captured signature cannot be moved to another path or body.
+// captured signature cannot be moved to another path or body. The first line
+// keeps a signature made for anything else from passing as a request's.
 func requestDigest(method, path, runnerID, unix, nonce string, body []byte) []byte {
 	b := sha256.Sum256(body)
-	s := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%s\n%s\n%s\n%s", method, path, runnerID, unix, nonce, hex.EncodeToString(b[:])))
+	s := sha256.Sum256(fmt.Appendf(nil, "factory-request-v1\n%s\n%s\n%s\n%s\n%s\n%s", method, path, runnerID, unix, nonce, hex.EncodeToString(b[:])))
 	return s[:]
 }
 
-// SignRequest adds the runner's signature to a request with the given body.
+// SignRequest adds the runner's signature to a request with the given body. The
+// runner id is empty when enrolling.
 func SignRequest(r *http.Request, body []byte, runnerID string, key *ecdsa.PrivateKey, now time.Time) error {
 	n := make([]byte, 16)
 	if _, err := rand.Read(n); err != nil {
@@ -53,19 +61,22 @@ func SignRequest(r *http.Request, body []byte, runnerID string, key *ecdsa.Priva
 }
 
 // VerifyRequest checks a signature and the request's age, and returns the nonce.
+// It fails with ErrBadSignature or ErrClockSkew, the second only if the request
+// is properly signed.
 // The caller must refuse a nonce it has seen within MaxClockSkew of now.
 func VerifyRequest(r *http.Request, body []byte, key *ecdsa.PublicKey, now time.Time) (string, error) {
 	unix, nonce := r.Header.Get(HeaderTime), r.Header.Get(HeaderNonce)
+	sig, err := base64.StdEncoding.DecodeString(r.Header.Get(HeaderSignature))
+	if err != nil || len(nonce) != 32 ||
+		!ecdsa.VerifyASN1(key, requestDigest(r.Method, r.URL.Path, r.Header.Get(HeaderRunner), unix, nonce, body), sig) {
+		return "", ErrBadSignature
+	}
 	sec, err := strconv.ParseInt(unix, 10, 64)
-	if err != nil || len(nonce) != 32 {
-		return "", errors.New("missing request signature")
+	if err != nil {
+		return "", ErrBadSignature
 	}
 	if d := now.Sub(time.Unix(sec, 0)); d > MaxClockSkew || d < -MaxClockSkew {
-		return "", errors.New("request time is too far from this server's clock")
-	}
-	sig, err := base64.StdEncoding.DecodeString(r.Header.Get(HeaderSignature))
-	if err != nil || !ecdsa.VerifyASN1(key, requestDigest(r.Method, r.URL.Path, r.Header.Get(HeaderRunner), unix, nonce, body), sig) {
-		return "", errors.New("bad request signature")
+		return "", ErrClockSkew
 	}
 	return nonce, nil
 }

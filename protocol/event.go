@@ -25,10 +25,13 @@ type Option struct {
 
 // Question is one question from Claude to the task's owner.
 type Question struct {
+	// ID names the question within its round, and is what answers are keyed by:
+	// two questions may have the same text.
+	ID          string   `json:"id"`
 	Question    string   `json:"question"`
 	Header      string   `json:"header,omitempty"`
 	Options     []Option `json:"options"`
-	MultiSelect bool     `json:"multiSelect"`
+	MultiSelect bool     `json:"multi_select"` // several options may be chosen
 }
 
 // Event is one numbered report from a runner. Text comes from Claude and is

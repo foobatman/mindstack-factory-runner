@@ -4,7 +4,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -95,5 +98,74 @@ func TestOnlyExpiryIsNotCurrent(t *testing.T) {
 	}
 	if v.LastSeq() != 5 {
 		t.Errorf("a refused command moved the sequence to %d", v.LastSeq())
+	}
+}
+
+func TestRefusalsHaveCodes(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	other, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	v := &Verifier{RunnerID: "r1", Key: &key.PublicKey}
+	v.SetLastSeq(5)
+	wrongRunner := cmd(6, "a")
+	wrongRunner.RunnerID = "r2"
+	malformed := cmd(6, "b")
+	malformed.Repo = "../etc"
+	noID := cmd(6, "")
+	for name, c := range map[string]struct {
+		command *Command
+		key     *ecdsa.PrivateKey
+		want    AckCode
+	}{
+		"bad signature": {cmd(6, "c"), other, AckRefusedCommand},
+		"wrong runner":  {wrongRunner, key, AckRefusedCommand},
+		"malformed":     {malformed, key, AckRefusedCommand},
+		"no id":         {noID, key, AckRefusedCommand},
+		"replayed":      {cmd(5, "d"), key, AckReplayed},
+	} {
+		e, err := Sign(c.command, c.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := v.Verify(e); CodeOf(err) != c.want {
+			t.Errorf("%s: %q, want %q (%v)", name, CodeOf(err), c.want, err)
+		}
+	}
+}
+
+// A signature made for something else with the same key must not pass as a command.
+func TestCommandSignatureIsLabelled(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	v := &Verifier{RunnerID: "r1", Key: &key.PublicKey}
+	payload, _ := json.Marshal(cmd(1, "a"))
+	for label, ok := range map[string]bool{"": false, "factory-request-v1\n": false, "factory-command-v1\n": true} {
+		sum := sha256.Sum256(append([]byte(label), payload...))
+		sig, err := ecdsa.SignASN1(rand.Reader, key, sum[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := v.Verify(&Envelope{Payload: payload, Signature: sig}); (err == nil) != ok {
+			t.Errorf("label %q: %v", label, err)
+		}
+	}
+}
+
+func TestAnswerLimits(t *testing.T) {
+	list := func(n int) []string { return slices.Repeat([]string{"a"}, n) }
+	for name, c := range map[string]struct {
+		answers map[string][]string
+		ok      bool
+	}{
+		"one":            {map[string][]string{"1": {"a"}}, true},
+		"every choice":   {map[string][]string{"1": list(MaxOptions + 1)}, true},
+		"four questions": {map[string][]string{"1": {"a"}, "2": {"a"}, "3": {"a"}, "4": {"a"}}, true},
+		"none":           {nil, false},
+		"empty list":     {map[string][]string{"1": {}}, false},
+		"too many":       {map[string][]string{"1": list(MaxOptions + 2)}, false},
+		"five questions": {map[string][]string{"1": {"a"}, "2": {"a"}, "3": {"a"}, "4": {"a"}, "5": {"a"}}, false},
+	} {
+		err := (&Command{Type: Answer, TaskID: "t1", QuestionID: "q", Answers: c.answers}).Validate()
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

@@ -52,17 +52,14 @@ type Command struct {
 	Prompt  string  `json:"prompt,omitempty"`
 	Context []Quote `json:"context,omitempty"`
 
-	QuestionID string            `json:"question_id,omitempty"`
-	Answers    map[string]string `json:"answers,omitempty"` // question text to answer
+	QuestionID string `json:"question_id,omitempty"`
+	// Answers maps Question.ID to the chosen options, the owner's own words, or
+	// both. A question that is not MultiSelect takes one.
+	Answers map[string][]string `json:"answers,omitempty"`
 
 	GitHubToken string `json:"github_token,omitempty"`
 	Reason      string `json:"reason,omitempty"`
 }
-
-const (
-	maxCommandBytes = 256 << 10
-	maxPromptBytes  = 64 << 10
-)
 
 var (
 	taskIDRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
@@ -79,7 +76,7 @@ func ValidRepo(repo string) bool { return repoRe.MatchString(repo) }
 
 // Decode parses a command strictly: unknown fields and trailing data are errors.
 func Decode(data []byte) (*Command, error) {
-	if len(data) > maxCommandBytes {
+	if len(data) > MaxCommandBytes {
 		return nil, errors.New("command too large")
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -105,7 +102,7 @@ func (c *Command) Validate() error {
 	if needTask && !ValidTaskID(c.TaskID) {
 		return fmt.Errorf("invalid task id %q", c.TaskID)
 	}
-	if len(c.Prompt) > maxPromptBytes {
+	if len(c.Prompt) > MaxPromptBytes {
 		return errors.New("prompt too large")
 	}
 	switch c.Type {
@@ -129,6 +126,15 @@ func (c *Command) Validate() error {
 	case Answer:
 		if c.QuestionID == "" || len(c.Answers) == 0 {
 			return errors.New("answer needs a question id and answers")
+		}
+		if len(c.Answers) > MaxQuestions {
+			return errors.New("answers to too many questions")
+		}
+		for id, a := range c.Answers {
+			// Every option, and the owner's own words.
+			if len(a) == 0 || len(a) > MaxOptions+1 {
+				return fmt.Errorf("question %q has %d answers", id, len(a))
+			}
 		}
 	case RefreshToken:
 		if c.GitHubToken == "" {

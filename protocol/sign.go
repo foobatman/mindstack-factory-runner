@@ -4,18 +4,35 @@ import (
 	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
 
+// Fingerprint is a short form of a public key for people to compare: the first
+// 16 hex digits of its SHA-256, in groups of four.
+func Fingerprint(der []byte) string {
+	sum := sha256.Sum256(der)
+	h := hex.EncodeToString(sum[:8])
+	return strings.Join([]string{h[:4], h[4:8], h[8:12], h[12:]}, " ")
+}
+
 // Envelope is a command as sent over the network. The signature covers the
-// exact payload bytes. ECDSA P-256 with SHA-256 matches AWS KMS ECC_NIST_P256.
+// digest from CommandDigest. ECDSA P-256 with SHA-256 matches AWS KMS ECC_NIST_P256.
 type Envelope struct {
 	Payload   []byte `json:"payload"`
 	Signature []byte `json:"signature"` // ASN.1 DER
+}
+
+// CommandDigest is what a command's signature covers. The first line keeps a
+// signature made for anything else from passing as a command's.
+func CommandDigest(payload []byte) []byte {
+	sum := sha256.Sum256(append([]byte("factory-command-v1\n"), payload...))
+	return sum[:]
 }
 
 // Sign encodes and signs a command.
@@ -24,8 +41,7 @@ func Sign(c *Command, key *ecdsa.PrivateKey) (*Envelope, error) {
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(p)
-	sig, err := ecdsa.SignASN1(rand.Reader, key, sum[:])
+	sig, err := ecdsa.SignASN1(rand.Reader, key, CommandDigest(p))
 	if err != nil {
 		return nil, err
 	}
@@ -67,18 +83,18 @@ func (v *Verifier) SetLastSeq(n uint64) {
 }
 
 // Verify returns the command if the signature, runner ID, expiry, sequence
-// number and command ID are all acceptable.
+// number and command ID are all acceptable. A refusal carries its AckCode: see
+// CodeOf.
 func (v *Verifier) Verify(e *Envelope) (*Command, error) {
 	if v.Key == nil {
 		return nil, errors.New("no control plane key configured")
 	}
-	sum := sha256.Sum256(e.Payload)
-	if !ecdsa.VerifyASN1(v.Key, sum[:], e.Signature) {
-		return nil, errors.New("bad signature")
+	if !ecdsa.VerifyASN1(v.Key, CommandDigest(e.Payload), e.Signature) {
+		return nil, Refuse(AckRefusedCommand, "bad signature")
 	}
 	c, err := Decode(e.Payload)
 	if err != nil {
-		return nil, err
+		return nil, &CommandError{Code: AckRefusedCommand, Err: err}
 	}
 	now := time.Now()
 	if v.Now != nil {
@@ -86,9 +102,9 @@ func (v *Verifier) Verify(e *Envelope) (*Command, error) {
 	}
 	switch {
 	case c.RunnerID != v.RunnerID:
-		return nil, fmt.Errorf("command is for runner %q", c.RunnerID)
+		return nil, Refuse(AckRefusedCommand, "command is for runner %q", c.RunnerID)
 	case c.ID == "":
-		return nil, errors.New("command has no id")
+		return nil, Refuse(AckRefusedCommand, "command has no id")
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -101,7 +117,7 @@ func (v *Verifier) Verify(e *Envelope) (*Command, error) {
 		}
 	}
 	if _, ok := v.seen[c.ID]; ok || c.Seq <= v.lastSeq {
-		return nil, errors.New("replayed or out-of-order command")
+		return nil, Refuse(AckReplayed, "replayed or out-of-order command")
 	}
 	// Last, so that ErrNotCurrent means nothing else was wrong.
 	switch {
