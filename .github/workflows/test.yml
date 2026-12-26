@@ -1,7 +1,7 @@
 name: test
 on:
   pull_request:
-  workflow_call: # from build.yml, before a release candidate
+  workflow_call: # from build.yml, before publishing
   workflow_dispatch:
 
 permissions:

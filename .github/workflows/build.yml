@@ -26,9 +26,9 @@ jobs:
         run: |
           base=$(cat VERSION)
           if [ "$GITHUB_REF_NAME" = main ]; then
-            v="v$base-rc.$GITHUB_RUN_NUMBER"
+            v="v$base.$GITHUB_RUN_NUMBER"
           else
-            v="v$base-dev.${GITHUB_SHA::7}"
+            v="v$base.0-dev.${GITHUB_SHA::7}"
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - run: make test
@@ -37,6 +37,10 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
       - name: Check that the binary runs
         run: test "$(./factory version)" = "$VERSION"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+      - name: Check that Homebrew installs it
+        run: packaging/homebrew/check.sh "$VERSION" dist
         env:
           VERSION: ${{ steps.version.outputs.version }}
       - uses: actions/upload-artifact@v4
@@ -50,7 +54,8 @@ jobs:
     if: github.ref_name == 'main'
     uses: ./.github/workflows/test.yml
 
-  release-candidate:
+  # Every build of main is a pre-release until promote.yml makes it stable.
+  publish:
     if: github.ref == 'refs/heads/main'
     # Holds HOMEBREW_TAP_TOKEN. Limit this environment to the main branch.
     environment: release
@@ -63,14 +68,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: factory-darwin-arm64, path: dist }
-      - run: >
-          gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY"
-          --target "$GITHUB_SHA" --title "$VERSION" --prerelease --generate-notes
+      # Safe to run again: a release that exists is kept as it is, and the tap
+      # gets the checksum of what was published.
+      - run: |
+          gh release view "$VERSION" >/dev/null 2>&1 ||
+            gh release create "$VERSION" dist/* --target "$GITHUB_SHA" --title "$VERSION" --prerelease --generate-notes
+          gh release download "$VERSION" --pattern SHA256SUMS --dir published
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.binary.outputs.version }}
       - name: Update the Homebrew tap
-        run: packaging/homebrew/publish.sh "$VERSION" dist/SHA256SUMS
+        run: packaging/homebrew/publish.sh factory-runner-latest "$VERSION" published/SHA256SUMS
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           VERSION: ${{ needs.binary.outputs.version }}

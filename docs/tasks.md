@@ -60,11 +60,11 @@ tests pass on Linux. "Proved" means it was seen working for real.
   rollout to all eight (E2). Open: where the image is stored, and how runners
   sign in to it. Until then each laptop runs `factory image build` once.
 - C10 Build and release workflows in GitHub Actions: every branch push builds
-  the Mac binary and every push to `main` also makes a release candidate
-  (written, `.github/workflows/build.yml`), and a release is
-  started by hand (`release.yml`), both through the Homebrew package
-  `factory-runner`. Still to do: the release also publishes the C9 image under the same version. The
-  Mac binary is signed and notarized (needs an Apple Developer account). To
+  the Mac binary and every push to `main` also publishes a pre-release
+  (written, `.github/workflows/build.yml`), and one of those is made stable by
+  hand (`promote.yml`). Homebrew has a package for each, `factory-runner-latest`
+  and `factory-runner`. Still to do: the build also publishes the C9 image under
+  the same version. The Mac binary is signed and notarized (needs an Apple Developer account). To
   settle first: how to build and test the ARM image on a hosted runner, which
   may have no virtualization.
 

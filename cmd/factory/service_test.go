@@ -81,14 +81,14 @@ func TestLogIsCapped(t *testing.T) {
 	}
 }
 
-func TestFromHomebrew(t *testing.T) {
-	for path, want := range map[string]bool{
-		"/opt/homebrew/Cellar/factory-runner/0.1.0-rc.7/bin/factory": true,
-		"/opt/homebrew/Cellar/other/0.1.0/bin/factory":               false,
-		"/Users/x/mindstack-factory-runner/factory":                  false,
+func TestFormulaName(t *testing.T) {
+	for path, want := range map[string]string{
+		"/opt/homebrew/Cellar/factory-runner/0.1.7/bin/factory":        "factory-runner",
+		"/opt/homebrew/Cellar/factory-runner-latest/0.1.9/bin/factory": "factory-runner-latest",
+		"/Users/x/mindstack-factory-runner/factory":                    "",
 	} {
-		if got := fromHomebrew(path); got != want {
-			t.Errorf("%s: %v, want %v", path, got, want)
+		if got := formula(path); got != want {
+			t.Errorf("%s: %q, want %q", path, got, want)
 		}
 	}
 }

@@ -10,6 +10,12 @@ factory status                              # running? what is missing? which ta
 factory logs -f
 ```
 
+`factory-runner` is the stable release. To test every build of `main`, install
+`factory-runner-latest` instead and use that name in the commands below. Both
+install the same command, so Homebrew keeps only one of them at a time. To
+switch, stop the service and uninstall one, then install the other; your setup
+and tasks stay.
+
 `factory setup` does only what is still missing, so run it again after an
 interruption. `brew services` runs the runner as a LaunchAgent: it runs as you,
 from login, never as root.
@@ -30,12 +36,24 @@ The log is `~/.mindstack-factory/logs/runner.log`, moved to `runner.log.1` at
 
 ## For a maintainer
 
+**Every push to `main`** (`build.yml`) runs all checks, publishes the build as a
+GitHub pre-release and points `factory-runner-latest` at it. Its version is
+`v<VERSION>.<run number>`, such as `v0.1.42`. Numbers can skip, because builds of
+other branches count too. Raise `VERSION` (`0.1` to `0.2`) when an upgrade needs
+something from the user.
+
+**To make a build stable**, open Actions, choose `promote`, press "Run workflow"
+on `main` and enter its version, or leave it empty for the newest. The files are
+not rebuilt: `packaging/promote.sh` checks that the build came from `main`, is
+not older than the stable release and matches its checksums. Then it marks the
+release as stable and points `factory-runner` at it.
+
+**If a stable release is bad**, fix it on `main` and promote the new build.
+Homebrew does not move people back to a lower version.
+
 `packaging/homebrew/formula.sh` writes a formula from a release's tag and
-`SHA256SUMS`; `publish.sh` commits it to the tap. There is one
-package, `factory-runner`, and it always points at the last release published:
-`build.yml` updates it on every push to `main` with a release candidate, and
-`release.yml`, started by hand, with `v<VERSION>`. Raise `VERSION` right after a
-release, or later release candidates sort before it.
+`SHA256SUMS`; `publish.sh` commits it to the tap; `check.sh` installs both
+packages on GitHub's Mac in every build.
 
 Until these three things exist, releases are published and the tap step is
 skipped:
