@@ -79,6 +79,7 @@ own credentials. Never ask for them, type them or read them for the developer.
 | `make test` | Vet (including integration test files) and unit tests with the race detector | Every change |
 | `make build` | Builds `./factory` | Every change to `cmd/` or `internal/` |
 | `make check-mac` | What pull request CI cannot test, on a Mac | Before pushing to a pull request |
+| `make release` | Publishes `main` as a pre-release, from a Mac | Only when the developer asks |
 | `make integration` | Boots real microVMs and checks isolation | Any change to the sandbox, network, image, harness or a pinned version |
 | `./factory image build` | Rebuilds the guest image | After anything in `internal/image` changes |
 | `go test -run TestName ./internal/runner` | One test | While working |
@@ -90,12 +91,9 @@ stop a runner the developer is using without asking.
 
 GitHub Actions:
 
-- `test.yml`, on pull requests: `make test` and, on Linux with KVM,
-  `make integration`. **Pull requests are tested on Linux only.** Branch pushes
-  build nothing.
-- `build.yml`, on pushes to `main` only: runs `test.yml`, builds the Mac binary
-  on a Mac runner, publishes it as a pre-release, `v<VERSION>.<run>`, and updates
-  the `factory-runner-latest` Homebrew formula.
+- `test.yml`, on pull requests and pushes to `main`: `make test` and, on Linux
+  with KVM, `make integration`. **CI is Linux only; there is no Mac runner, so do
+  not add one.** Merging publishes nothing.
 - `promote.yml`, started by hand: makes one of those builds the stable release
   without rebuilding it, and updates the `factory-runner` formula. See [docs/homebrew.md](docs/homebrew.md).
 
@@ -112,6 +110,9 @@ with Homebrew. It needs a built image and no runner running (ask before stopping
 a developer's), and it refuses while `factory-runner` is installed. If your
 session has no Mac, say plainly in the pull request that it was not run and that
 `make check-mac` must be.
+
+`make release` publishes `main` from a Mac. Publishing is the developer's
+decision: run it only when asked.
 
 ## 4. Layout
 

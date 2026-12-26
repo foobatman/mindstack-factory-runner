@@ -40,11 +40,22 @@ The log is `~/.mindstack-factory/logs/runner.log`, moved to `runner.log.1` at
 
 ## For a maintainer
 
-**Every push to `main`** (`build.yml`) runs the Linux tests, publishes the build as a
-GitHub pre-release and points `factory-runner-latest` at it. Its version is
-`v<VERSION>.<run number>`, such as `v0.1.42`. Numbers can skip, because builds of
-other branches count too. Raise `VERSION` (`0.1` to `0.2`) when an upgrade needs
-something from the user.
+**Merging publishes nothing**, because CI is Linux only. To publish a build, on
+an Apple silicon Mac with a clean, up-to-date `main`:
+
+```sh
+make release
+```
+
+It checks that the Linux tests passed on that commit, runs `make check-mac` (unit
+and isolation tests, release archive, Homebrew install), shows the version and
+commit and asks. On yes it publishes those files as a GitHub pre-release and
+points `factory-runner-latest` at them, using your `gh` sign-in. If the tap update
+fails, run it again. Stop your runner first, and uninstall `factory-runner` or
+`factory-runner-latest` if Homebrew has it here, then install it again afterwards.
+
+A version is `v<VERSION>.<n>`, one above the last one published, such as `v0.1.7`.
+Raise `VERSION` (`0.1` to `0.2`) when an upgrade needs something from the user.
 
 **To make a build stable**, open Actions, choose `promote`, press "Run workflow"
 on `main` and enter its version, or leave it empty for the newest. The files are
@@ -57,10 +68,11 @@ Homebrew does not move people back to a lower version.
 
 `packaging/homebrew/formula.sh` writes a formula from a release's tag and
 `SHA256SUMS`; `publish.sh` commits it to the tap; `check.sh`, part of
-`make check-mac`, installs both packages on a developer's Mac.
+`make check-mac`, installs both packages on your Mac.
 
-Until these three things exist, releases are published and the tap step is
-skipped:
+`make release` needs only the tap repository (1) and your `gh` sign-in. The
+`promote` workflow also needs 2 and 3, and skips the tap while the secret is
+missing. You can run `packaging/promote.sh` by hand instead.
 
 1. A public repository `foobatman/mindstack-factory-homebrew-tap` with at least one commit.
 2. A GitHub environment `release` in this repository, limited to the `main`

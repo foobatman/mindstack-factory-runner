@@ -35,12 +35,12 @@ brew services start factory-runner
 ```
 
 `factory-runner` is the stable release. `factory-runner-latest` is the newest
-build of `main`; install one or the other.
+published build of `main`; install one or the other.
 
 ## Get the binary
 
-Each push to `main` publishes a build for Apple silicon, first as a pre-release, under
-[Releases](https://github.com/foobatman/mindstack-factory-runner/releases). With
+Builds for Apple silicon are published by hand (`make release`), first as
+pre-releases, under [Releases](https://github.com/foobatman/mindstack-factory-runner/releases). With
 the [GitHub CLI](https://cli.github.com), put the version you want in `TAG`:
 
 ```sh

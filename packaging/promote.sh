@@ -1,7 +1,8 @@
 #!/bin/sh
 # Makes a published build the stable release. The files are not rebuilt, so what
 # was tested is what ships. Safe to run again for the same version.
-#   GH_TOKEN=... TAP_TOKEN=... promote.sh [version]
+# The "promote" workflow runs it; by hand it uses your "gh" sign-in.
+#   promote.sh [version]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=${GITHUB_REPOSITORY:-foobatman/mindstack-factory-runner}
@@ -24,7 +25,9 @@ esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 gh release download "$version" --repo "$repo" --dir "$work"
-(cd "$work" && sha256sum --check --strict SHA256SUMS) || fail "the files of $version do not match their checksums"
+# A Mac may lack sha256sum; shasum does the same.
+if command -v sha256sum >/dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi
+(cd "$work" && $sum --check --strict SHA256SUMS) || fail "the files of $version do not match their checksums"
 
 # The notes list everything since the last stable release, not the last build.
 if [ -n "$stable" ] && [ "$stable" != "$version" ]; then

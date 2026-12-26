@@ -1,9 +1,11 @@
 name: test
+# CI is Linux only: there is no Mac runner. "make check-mac" covers the Mac, and
+# "make release" requires this to have passed on the commit it publishes.
 on:
   pull_request:
-  workflow_call: # from build.yml, before publishing
+  push:
+    branches: [main]
   workflow_dispatch:
-# CI is Linux only here; see "make check-mac" for what a Mac has to check.
 
 permissions:
   contents: read

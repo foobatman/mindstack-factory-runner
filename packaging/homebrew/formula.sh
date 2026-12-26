@@ -1,16 +1,17 @@
 #!/bin/sh
 # Prints the Homebrew formula for one release.
-#   formula.sh factory-runner|factory-runner-latest <tag> <SHA256SUMS> [download base URL]
+#   formula.sh factory-runner|factory-runner-latest <tag> <SHA256SUMS> [download base URL] [tap]
 set -eu
 name=$1 tag=$2 sums=$3
 base=${4:-https://github.com/foobatman/mindstack-factory-runner/releases/download/$tag}
 
+# The name people tap the repository under.
+tap=${5:-foobatman/mindstack-factory}
+
 case $name in
-  # Only the stable formula declares the conflict: the other one may be in the
-  # tap alone, and Homebrew checks it from either side.
-  factory-runner) class=FactoryRunner conflict='conflicts_with "factory-runner-latest", because: "both install the factory command"' ;;
+  factory-runner) class=FactoryRunner other=factory-runner-latest ;;
   # Not "@latest": Homebrew cannot turn that into a class name for a formula.
-  factory-runner-latest) class=FactoryRunnerLatest conflict= ;;
+  factory-runner-latest) class=FactoryRunnerLatest other=factory-runner ;;
   *) echo "unknown formula $name" >&2; exit 1 ;;
 esac
 # The tag and checksum go into Ruby source, so accept only what they should be.
@@ -31,7 +32,9 @@ class $class < Formula
   depends_on arch: :arm64
   depends_on :macos
 
-  $conflict
+  # Homebrew checks only the formula being installed, so each names the other.
+  # A full name is ignored quietly while that formula is not in the tap yet.
+  conflicts_with "$tap/$other", because: "both install the factory command"
 
   def install
     bin.install "factory"

@@ -21,13 +21,18 @@ func TestFormula(t *testing.T) {
 	sha := strings.Repeat("a1", 32)
 	write(t, sums, sha+"  factory-v1.2.34-darwin-arm64.tar.gz\n", 0o600)
 	for name, class := range map[string]string{"factory-runner": "FactoryRunner", "factory-runner-latest": "FactoryRunnerLatest"} {
+		other := "factory-runner-latest"
+		if name == other {
+			other = "factory-runner"
+		}
 		out, err := exec.Command("sh", "homebrew/formula.sh", name, "v1.2.34", sums).Output()
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, want := range []string{"class " + class + " < Formula", `sha256 "` + sha + `"`, `version "1.2.34"`,
 			"releases/download/v1.2.34/factory-v1.2.34-darwin-arm64.tar.gz", `"run", "--wait"`, "stop_timeout 90",
-			"services restart " + name + "\n", `#{bin}/factory version`} {
+			"services restart " + name + "\n", `#{bin}/factory version`,
+			`conflicts_with "foobatman/mindstack-factory/` + other + `"`} {
 			if !strings.Contains(string(out), want) {
 				t.Errorf("%s: missing %q in:\n%s", name, want, out)
 			}
@@ -44,10 +49,10 @@ func TestFormula(t *testing.T) {
 	}
 }
 
-// Without a token the release still succeeds.
+// In GitHub Actions without a token the workflow still succeeds.
 func TestPublishSkipsWithoutToken(t *testing.T) {
 	cmd := exec.Command("sh", "homebrew/publish.sh", "factory-runner", "v1.2.3", "none")
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GITHUB_ACTIONS=true"}
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "not updated") {
 		t.Fatalf("%v: %s", err, out)
@@ -67,9 +72,6 @@ esac
 `
 
 func TestPromote(t *testing.T) {
-	if _, err := exec.LookPath("sha256sum"); err != nil {
-		t.Skip("promote.sh runs on Linux")
-	}
 	const list = "v0.1.10 true\nv0.1.9 true\nv0.1.8 false\nv0.1.0-rc.99 true\n"
 	const sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  a.tar.gz\n" // of "abc"
 	for name, c := range map[string]struct {
@@ -100,7 +102,7 @@ func TestPromote(t *testing.T) {
 			write(t, filepath.Join(dir, "files/a.tar.gz"), c.content, 0o600)
 			write(t, filepath.Join(dir, "files/SHA256SUMS"), sum, 0o600)
 			cmd := exec.Command("sh", "promote.sh", c.version)
-			cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin") + ":" + os.Getenv("PATH"), "FAKE=" + dir}
+			cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin") + ":" + os.Getenv("PATH"), "FAKE=" + dir, "GITHUB_ACTIONS=true"}
 			out, err := cmd.CombinedOutput()
 			changes, _ := os.ReadFile(filepath.Join(dir, "changes"))
 			if c.fails != "" {

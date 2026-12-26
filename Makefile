@@ -1,5 +1,5 @@
 # Needs Go 1.24 or later and a C compiler (on a Mac: xcode-select --install).
-.PHONY: build test integration dist check-mac
+.PHONY: build test integration dist check-mac release
 
 VERSION ?= dev
 
@@ -35,3 +35,7 @@ check-mac:
 	$(MAKE) dist VERSION=$(VERSION)
 	test "$$(./factory version)" = "$(VERSION)"
 	packaging/homebrew/check.sh $(VERSION) dist
+
+# Publishes the current commit of main from your Mac; it asks before publishing.
+release:
+	packaging/release.sh
