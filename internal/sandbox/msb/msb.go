@@ -208,16 +208,40 @@ func write(w io.Writer, b []byte) {
 	}
 }
 
-// ReadFile copies one guest file, refusing anything larger than max.
+// ReadFile copies one guest file, refusing anything larger than max. The size
+// the guest reports proves nothing: a file can grow, and some report none. So
+// the limit also holds while reading.
 func (v *vm) ReadFile(ctx context.Context, path string, max int64) ([]byte, error) {
 	st, err := v.sb.FS().Stat(ctx, path)
 	if err != nil {
 		return nil, err
 	}
-	if int64(st.Size) > max {
-		return nil, fmt.Errorf("%s is larger than %d bytes", path, max)
+	if st.Kind != m.FsEntryKindFile {
+		return nil, fmt.Errorf("%s is not an ordinary file", path)
 	}
-	return v.sb.FS().Read(ctx, path)
+	tooLarge := fmt.Errorf("%s is larger than %d bytes", path, max)
+	if st.Size > max {
+		return nil, tooLarge
+	}
+	r, err := v.sb.FS().ReadStream(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	var b []byte
+	for {
+		chunk, err := r.Recv(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if chunk == nil {
+			return b, nil
+		}
+		if int64(len(b)+len(chunk)) > max {
+			return nil, tooLarge
+		}
+		b = append(b, chunk...)
+	}
 }
 
 // WriteFile writes a guest file as root.

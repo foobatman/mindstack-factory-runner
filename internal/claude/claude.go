@@ -32,15 +32,24 @@ const (
 // Claude Code reads project settings from the folder it starts in, and a hook
 // there could replace the owner's answer. So that folder belongs to root, and
 // Claude writes only in the repository folder inside it.
+//
+// The volume holds whatever the last run left, and this runs as root. So every
+// folder given to Claude sits in one that belongs to root, where Claude cannot
+// swap it for a link to files that are not its own. A link left in a volume from
+// an earlier release, which allowed that, is removed.
 const PrepareScript = `set -eu
+mkdir -p /task/claude
+chown root:root /task /task/claude
+chmod 755 /task /task/claude
+if [ -L ` + ProjectsDir + ` ]; then rm -f ` + ProjectsDir + `; fi
 mkdir -p ` + RepoDir + ` /task/db ` + ProjectsDir + `
 rm -rf ` + WorkDir + `/.claude
-chown root:root /task ` + WorkDir + `
-chmod 755 /task ` + WorkDir + `
+chown root:root ` + WorkDir + `
+chmod 755 ` + WorkDir + `
 rm -rf /run/factory
 mkdir -p ` + ConfigDir + ` ` + AnswerDir + `
 ln -s ` + ProjectsDir + ` ` + ConfigDir + `/projects
-chown factory:factory ` + RepoDir + ` /task/db /task/claude ` + ProjectsDir + ` ` + ConfigDir + `
+chown -h factory:factory ` + RepoDir + ` /task/db ` + ProjectsDir + ` ` + ConfigDir + `
 chmod 755 /run/factory ` + AnswerDir + `
 `
 

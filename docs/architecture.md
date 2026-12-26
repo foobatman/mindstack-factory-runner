@@ -172,6 +172,9 @@ away from the commands Claude runs. The scrub needs `bubblewrap` in the image.
 | GitHub token added outside the guest | `msb.Create` | `TestChecks`, `verify -repo` |
 | Claude token hidden from commands | `claude.Env`, the scrub | `TestCommandsCannotSeeClaudeToken` |
 | Claude cannot change its managed settings or the answer files | Root-owned files | `TestProtectedFiles` |
+| What a run leaves on the task volume cannot redirect the next run's setup | `claude.PrepareScript` | `TestPlantedLinkGivesNothing` |
+| A guest file cannot fill the Mac's memory | `vm.ReadFile` stops at a limit | `TestReadFileLimit` |
+| The microVM runtime is the file this release was tested with | Hashes in `msb/runtime.go`, checked when it is downloaded | `TestRuntimeOptions` |
 | Tasks cannot touch each other | One machine and volume each | `TestTasksDoNotShare` |
 | Ask and resume across machines | Task volume | `TestAskAndResumeInNewMachine` |
 
