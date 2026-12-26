@@ -33,40 +33,40 @@ import (
 // version is set at build time by "make build VERSION=...".
 var version = "dev"
 
-const usage = `factory: run Claude Code tasks in disposable microVMs
+const usage = `factory runner: run Claude Code tasks in disposable microVMs
 
 Set up, once:
-  factory setup                    does all of the steps below that are still missing
-  factory image build              build the microVM image (10 to 20 minutes)
-  factory login                    sign in to Claude
-  factory repo add <owner/name>    approve a repository
-  factory github-token             save a token for private repos and pull requests
-  factory verify                   check the isolation
-  factory doctor                   check this Mac
-  factory version                  print the version
+  factory runner setup                    does all of the steps below that are still missing
+  factory runner image build              build the microVM image (10 to 20 minutes)
+  factory runner login                    sign in to Claude
+  factory runner repo add <owner/name>    approve a repository
+  factory runner github-token             save a token for private repos and pull requests
+  factory runner verify                   check the isolation
+  factory runner doctor                   check this Mac
+  factory runner version                  print the version
 
 Run:
-  factory run                      the runner; leave it open in its own terminal
+  factory runner start                    the runner; leave it open in its own terminal
   brew services start factory-runner
-                                   or keep it in the background (Homebrew install)
-  factory status                   whether it is running, and its tasks
-  factory logs [-f]                what it has been doing
+                                          or keep it in the background (Homebrew install)
+  factory runner status                   whether it is running, and its tasks
+  factory runner logs [-f]                what it has been doing
 
 In another terminal:
-  factory task start [-profile node|python|go] <owner/name> "<what to do>"
-  factory task watch <id>          follow progress
-  factory task send <id> "<text>"  follow up
-  factory task answer <id>         answer Claude's questions
-  factory task stop <id>
-  factory task list
-  factory task delete <id>         remove the clone and database; traces stay
+  factory runner task start [-profile node|python|go] <owner/name> "<what to do>"
+  factory runner task watch <id>          follow progress
+  factory runner task send <id> "<text>"  follow up
+  factory runner task answer <id>         answer Claude's questions
+  factory runner task stop <id>
+  factory runner task list
+  factory runner task delete <id>         remove the clone and database; traces stay
 `
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if err := dispatch(ctx, os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "factory:", err)
+		fmt.Fprintln(os.Stderr, "factory runner:", err)
 		os.Exit(1)
 	}
 }
@@ -87,8 +87,8 @@ func dispatch(ctx context.Context, args []string) error {
 	}
 	rest := args[1:]
 	switch args[0] {
-	case "run":
-		flags := flag.NewFlagSet("run", flag.ContinueOnError)
+	case "start":
+		flags := flag.NewFlagSet("start", flag.ContinueOnError)
 		wait := flags.Bool("wait", false, "wait for setup to finish instead of exiting")
 		if err := flags.Parse(rest); err != nil {
 			return err
@@ -116,7 +116,7 @@ func dispatch(ctx context.Context, args []string) error {
 		return login(ctx, dir)
 	case "image":
 		if len(rest) != 1 || rest[0] != "build" {
-			return errors.New("usage: factory image build")
+			return errors.New("usage: factory runner image build")
 		}
 		p, err := msb.Setup(ctx, dir)
 		if err != nil {
@@ -131,7 +131,7 @@ func dispatch(ctx context.Context, args []string) error {
 		fmt.Print(usage)
 		return nil
 	}
-	return fmt.Errorf("unknown command %q; run factory help", args[0])
+	return fmt.Errorf("unknown command %q; run factory runner help", args[0])
 }
 
 // repo edits the list of repositories the developer has approved. The runner
@@ -154,7 +154,7 @@ func repo(dir config.Dir, args []string) error {
 		}
 		return nil
 	default:
-		return errors.New("usage: factory repo add|remove <owner/name>, or factory repo list")
+		return errors.New("usage: factory runner repo add|remove <owner/name>, or factory runner repo list")
 	}
 	return dir.Save(cfg)
 }
@@ -283,7 +283,7 @@ func send(ctx context.Context, dir config.Dir, c *protocol.Command) error {
 			return ctx.Err()
 		case <-deadline:
 			os.Remove(path)
-			return errors.New("the runner did not respond: is factory run open?")
+			return errors.New("the runner did not respond: is factory runner start open?")
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -316,11 +316,11 @@ func loadTask(dir config.Dir, id string) (runner.Task, error) {
 	return t, err
 }
 
-// task implements "factory task ...". Commands that change something go through
+// task implements "factory runner task ...". Commands that change something go through
 // the running runner; list and watch only read its files.
 func task(ctx context.Context, dir config.Dir, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: factory task start|watch|send|answer|stop|list|delete")
+		return errors.New("usage: factory runner task start|watch|send|answer|stop|list|delete")
 	}
 	verb, args := args[0], args[1:]
 	switch {
@@ -331,7 +331,7 @@ func task(ctx context.Context, dir config.Dir, args []string) error {
 			return err
 		}
 		if flags.NArg() != 2 {
-			return errors.New(`usage: factory task start [-profile node] <owner/name> "<what to do>"`)
+			return errors.New(`usage: factory runner task start [-profile node] <owner/name> "<what to do>"`)
 		}
 		id := "t-" + randomHex(3)
 		c := &protocol.Command{Type: protocol.Start, TaskID: id, Repo: flags.Arg(0), Profile: *profile, Prompt: flags.Arg(1),
@@ -339,7 +339,7 @@ func task(ctx context.Context, dir config.Dir, args []string) error {
 		if err := send(ctx, dir, c); err != nil {
 			return err
 		}
-		fmt.Println("started", id, "— follow it with: factory task watch", id)
+		fmt.Println("started", id, "— follow it with: factory runner task watch", id)
 		return nil
 	case verb == "list":
 		entries, err := os.ReadDir(dir.Path("tasks"))
@@ -365,7 +365,7 @@ func task(ctx context.Context, dir config.Dir, args []string) error {
 	case verb == "delete" && len(args) == 1:
 		return send(ctx, dir, &protocol.Command{Type: protocol.DeleteTask, TaskID: args[0]})
 	}
-	return errors.New("usage: factory task start|watch|send|answer|stop|list|delete")
+	return errors.New("usage: factory runner task start|watch|send|answer|stop|list|delete")
 }
 
 // taskLine is one row of the task list. The note can carry text from the
@@ -410,7 +410,7 @@ func watch(ctx context.Context, dir config.Dir, id string) error {
 				fmt.Printf("%s %-9s %s\n", e.Time.Local().Format(time.TimeOnly), e.Type, plain(e.Text))
 				if e.Type == protocol.EventQuestion {
 					printQuestions(e.Questions)
-					fmt.Println("answer with: factory task answer", id)
+					fmt.Println("answer with: factory runner task answer", id)
 				}
 			}
 			f.Close()

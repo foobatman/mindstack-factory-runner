@@ -55,6 +55,6 @@ echo
 echo "version: $version"
 echo "commit:  $(git log -1 --format='%H %s')"
 confirm "Publish this as a pre-release?"
-gh release create "$version" "dist/factory-$version-darwin-arm64.tar.gz" dist/SHA256SUMS \
+gh release create "$version" "dist/factory-$version-darwin-arm64.tar.gz" dist/factory dist/SHA256SUMS \
   --repo "$repo" --target "$commit" --title "$version" --prerelease --generate-notes
 update_tap "$version"

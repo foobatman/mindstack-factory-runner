@@ -1,5 +1,6 @@
 #!/bin/sh
-# Writes a release's formula to the tap.
+# Writes a release's formula to the tap, and the formula of the shared "factory"
+# command if that changed.
 #   publish.sh factory-runner|factory-runner-latest <tag> <SHA256SUMS>
 # By hand it uses your "gh" sign-in. In GitHub Actions it uses TAP_TOKEN, and does
 # nothing, successfully, while the token or the tap is missing.
@@ -19,19 +20,25 @@ if ! gh repo view "$tap" >/dev/null 2>&1; then
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-formula=$work/$1.rb
-"$here/formula.sh" "$1" "$2" "$3" > "$formula"
+for name in "$1" factory; do "$here/formula.sh" "$name" "$2" "$3" > "$work/$name.rb"; done
 # gh hands git the sign-in when asked, so no token reaches a file or an argument.
 helper='!gh auth git-credential'
 git -c credential.helper= -c credential.helper="$helper" clone -q --depth 1 "https://github.com/$tap.git" "$work/tap"
 mkdir -p "$work/tap/Formula"
 # Two builds can finish in the wrong order. Never go back.
-now=$(sed -n 's/^  version "\(.*\)"$/v\1/p' "$work/tap/Formula/$1.rb" 2>/dev/null || true)
-if [ "$(printf '%s\n' "$now" "$2" | sort -V | tail -n 1)" != "$2" ]; then
-  echo "::notice::the tap already has $1 $now, which is newer than $2"
-  exit 0
-fi
-cp "$formula" "$work/tap/Formula/$1.rb"
+put() {
+  old=$work/tap/Formula/$1.rb
+  now=$(sed -n 's/^  version "\(.*\)"$/v\1/p' "$old" 2>/dev/null || true)
+  if [ "$(printf '%s\n' "$now" "$2" | sort -V | tail -n 1)" != "$2" ]; then
+    echo "::notice::the tap already has $1 $now, which is newer than $2"
+    return
+  fi
+  cp "$work/$1.rb" "$old"
+}
+sha() { sed -n 's/^  sha256 "\(.*\)"$/\1/p' "$1" 2>/dev/null || true; }
+put "$1" "$2"
+# The shared "factory" command rarely changes; leave it alone unless it did.
+if [ "$(sha "$work/factory.rb")" != "$(sha "$work/tap/Formula/factory.rb")" ]; then put factory "$2"; fi
 cd "$work/tap"
 git add Formula
 if git diff --cached --quiet; then exit 0; fi

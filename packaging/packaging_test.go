@@ -30,13 +30,19 @@ func TestFormula(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, want := range []string{"class " + class + " < Formula", `sha256 "` + sha + `"`, `version "1.2.34"`,
-			"releases/download/v1.2.34/factory-v1.2.34-darwin-arm64.tar.gz", `"run", "--wait"`, "stop_timeout 90",
-			"services restart " + name + "\n", `#{bin}/factory version`,
+			"releases/download/v1.2.34/factory-v1.2.34-darwin-arm64.tar.gz", `"start", "--wait"`, "stop_timeout 90",
+			"services restart " + name + "\n", `bin.install "factory-runner"`, `#{bin}/factory-runner version`,
+			`depends_on "foobatman/mindstack-factory/factory"`,
 			`conflicts_with "foobatman/mindstack-factory/` + other + `"`} {
 			if !strings.Contains(string(out), want) {
 				t.Errorf("%s: missing %q in:\n%s", name, want, out)
 			}
 		}
+	}
+	write(t, sums, sha+"  factory\n", 0o600)
+	out, err := exec.Command("sh", "homebrew/formula.sh", "factory", "v1.2.34", sums).Output()
+	if err != nil || !strings.Contains(string(out), "releases/download/v1.2.34/factory\"") || strings.Contains(string(out), "depends_on") {
+		t.Errorf("factory: %v in:\n%s", err, out)
 	}
 	for _, args := range [][]string{
 		{"factory-runner", "v9.9.9", sums},             // no checksum for it
@@ -45,6 +51,47 @@ func TestFormula(t *testing.T) {
 	} {
 		if exec.Command("sh", append([]string{"homebrew/formula.sh"}, args...)...).Run() == nil {
 			t.Errorf("accepted %q", args)
+		}
+	}
+}
+
+func TestFactoryCommand(t *testing.T) {
+	script, err := os.ReadFile("factory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, sub := range []string{"a dir", "path"} {
+		if err := os.Mkdir(filepath.Join(dir, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	echo := func(name string) string {
+		return "#!/bin/sh\necho " + name + "\nfor a in \"$@\"; do echo \"<$a>\"; done\nexit 7\n"
+	}
+	write(t, filepath.Join(dir, "a dir/factory"), string(script), 0o700)
+	write(t, filepath.Join(dir, "a dir/factory-runner"), echo("own"), 0o700)
+	write(t, filepath.Join(dir, "path/factory-runner"), echo("other"), 0o700)
+	write(t, filepath.Join(dir, "path/factory-control-plane"), echo("control"), 0o700)
+	write(t, filepath.Join(dir, "path/factory-notes"), "not a program", 0o600)
+	for _, c := range []struct {
+		args []string
+		want string
+		code int
+	}{
+		{[]string{"runner", "task", "a  b", ""}, "own\n<task>\n<a  b>\n<>\n", 7},
+		{[]string{"control-plane", "--help"}, "control\n<--help>\n", 7},
+		{nil, "Installed parts:\n  factory control-plane\n  factory runner\n", 0},
+		{[]string{"setup"}, "\"setup\" is not installed", 127},
+		{[]string{"notes"}, "\"notes\" is not installed", 127},
+		{[]string{"../x"}, "bad part name", 2},
+		{[]string{"--version"}, "bad part name", 2},
+	} {
+		cmd := exec.Command(filepath.Join(dir, "a dir/factory"), c.args...)
+		cmd.Env = []string{"PATH=" + filepath.Join(dir, "path") + ":/usr/bin:/bin"}
+		out, _ := cmd.CombinedOutput()
+		if !strings.Contains(string(out), c.want) || cmd.ProcessState.ExitCode() != c.code {
+			t.Errorf("%q: exit %d, want %d and %q in:\n%s", c.args, cmd.ProcessState.ExitCode(), c.code, c.want, out)
 		}
 	}
 }

@@ -6,9 +6,9 @@ Slack and Linear, which are not built yet.
 ## Parts
 
 ```
-factory task ...  ──files──▶  runner (factory run)  ──microsandbox──▶  microVM
-(later: control plane)        queue, limits, traces                    Claude Code, repo,
-                                                                       database, browser
+factory runner task ...  ──files──▶  factory runner start  ──microsandbox──▶  microVM
+(later: control plane)               queue, limits, traces                  Claude Code, repo,
+                                                                            database, browser
 ```
 
 The runner opens no port. Today commands arrive as JSON files in

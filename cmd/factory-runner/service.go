@@ -26,15 +26,15 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
-// waitRetry is how often "run --wait" looks again.
+// waitRetry is how often "start --wait" looks again.
 const waitRetry = 15 * time.Second
 
 var errRunning = errors.New("the runner is already running")
 
-// lockSetup is held while "factory setup" runs. A runner that started then
+// lockSetup is held while "factory runner setup" runs. A runner that started then
 // would remove the microVMs setup is using.
 func lockSetup(dir config.Dir) (*os.File, error) {
-	return lock(dir.Path("logs", "setup.lock"), errors.New("factory setup is running"))
+	return lock(dir.Path("logs", "setup.lock"), errors.New("factory runner setup is running"))
 }
 
 // lockRunner makes this process the only runner. Closing the file releases it.
@@ -129,7 +129,7 @@ func tryReady(ctx context.Context, dir config.Dir, wait bool) (runnerLock *os.Fi
 		return nil, nil, err
 	}
 	if len(m) > 0 && (wait || !p.HasImage(ctx)) {
-		return nil, nil, fmt.Errorf("missing %s: run factory setup", strings.Join(m, ", "))
+		return nil, nil, fmt.Errorf("missing %s: run factory runner setup", strings.Join(m, ", "))
 	}
 	// Taken last, so a runner that is only waiting does not look like one.
 	if runnerLock, err = lockRunner(dir); err != nil {
@@ -142,7 +142,7 @@ func tryReady(ctx context.Context, dir config.Dir, wait bool) (runnerLock *os.Fi
 // run again.
 func setup(ctx context.Context, dir config.Dir) error {
 	if st, err := os.Stdin.Stat(); err != nil || st.Mode()&os.ModeCharDevice == 0 {
-		return errors.New("factory setup asks questions: run it in a terminal")
+		return errors.New("factory runner setup asks questions: run it in a terminal")
 	}
 	running, err := setupSteps(ctx, dir)
 	if err != nil {
@@ -184,7 +184,7 @@ func setupSteps(ctx context.Context, dir config.Dir) (running bool, err error) {
 		return running, err
 	}
 	if token != "" {
-		fmt.Println("already signed in (factory logout to change)")
+		fmt.Println("already signed in (factory runner logout to change)")
 	} else if err := login(ctx, dir); err != nil {
 		return running, err
 	}
@@ -257,7 +257,7 @@ func offerStart(ctx context.Context) error {
 		}
 	}
 	if name == "" {
-		fmt.Println("Start the runner with: factory run")
+		fmt.Println("Start the runner with: factory runner start")
 		return nil
 	}
 	fmt.Print("Keep the runner running in the background from now on? [Y/n] ")
@@ -297,7 +297,7 @@ func status(ctx context.Context, dir config.Dir) error {
 		return err
 	}
 	if len(todo) > 0 {
-		fmt.Printf("setup: missing %s: run factory setup\n", strings.Join(todo, ", "))
+		fmt.Printf("setup: missing %s: run factory runner setup\n", strings.Join(todo, ", "))
 	} else {
 		fmt.Println("setup: complete")
 	}
@@ -387,7 +387,7 @@ func notifyQuestion(log *slog.Logger) func() {
 	return func() {
 		go func() {
 			err := exec.Command("/usr/bin/osascript", "-e",
-				`display notification "Claude needs an answer. Run: factory status" with title "factory"`).Run()
+				`display notification "Claude needs an answer. Run: factory runner status" with title "factory"`).Run()
 			if err != nil {
 				log.Warn("could not show a notification", "error", err)
 			}

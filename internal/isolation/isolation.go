@@ -1,5 +1,5 @@
 // Package isolation holds the checks that a microVM configured like a task's
-// cannot reach anything it should not. "factory verify" runs them by hand and
+// cannot reach anything it should not. "factory runner verify" runs them by hand and
 // the integration tests run them on every change, from this one list.
 //
 // Never weaken a check to make it pass. A failure means tasks must not run.

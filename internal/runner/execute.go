@@ -89,7 +89,7 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 
 	token, err := m.Dir.Secret(ClaudeToken)
 	if err == nil && token == "" {
-		err = errors.New("no Claude sign-in: run factory login")
+		err = errors.New("no Claude sign-in: run factory runner login")
 	}
 	if err != nil {
 		fail(err)
@@ -223,7 +223,7 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 		return false
 	case claude.AuthError:
 		requeue()
-		m.failLocked(t, "Claude sign-in was refused: run factory login, then send a message to retry")
+		m.failLocked(t, "Claude sign-in was refused: run factory runner login, then send a message to retry")
 		return false
 	default:
 		t.Attempts++
