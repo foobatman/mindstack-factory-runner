@@ -156,9 +156,56 @@ func TestProtectedFiles(t *testing.T) {
 	}
 	// Project settings are read from the working folder, so Claude must not be
 	// able to create them there, or swap the folder for its own.
-	for _, script := range []string{"mkdir " + claude.WorkDir + "/.claude", "mv " + claude.WorkDir + " /task/other"} {
+	for _, script := range []string{"mkdir " + claude.WorkDir + "/.claude", "mv " + claude.WorkDir + " /task/other",
+		// Root hands this folder to Claude at the start of every run.
+		"mv " + claude.ProjectsDir + " /task/claude/other"} {
 		if _, code := guest(t, vm, claude.User, script, "", nil); code == 0 {
 			t.Errorf("the factory user can run: %s", script)
+		}
+	}
+}
+
+// Root sets up the task volume at the start of every run, so a link left there
+// must not lead it to give Claude the files that hold the rules.
+func TestPlantedLinkGivesNothing(t *testing.T) {
+	vm := boot(t, newVolume(t), "")
+	// Volumes made by earlier releases let Claude replace the folder.
+	root(t, vm, "chown factory:factory /task/claude")
+	if out, code := guest(t, vm, claude.User, "rm -r "+claude.ProjectsDir+" && ln -s /opt/factory "+claude.ProjectsDir, "", nil); code != 0 {
+		t.Fatalf("could not plant the link, so this test proves nothing: exit %d: %s", code, out)
+	}
+	root(t, vm, claude.PrepareScript)
+	if _, code := guest(t, vm, claude.User, "echo x >> /opt/factory/guest.py || echo x > /opt/factory/new", "", nil); code == 0 {
+		t.Error("the factory user can write in /opt/factory")
+	}
+	if out, code := guest(t, vm, "root", `test "$(stat -c %U /opt/factory)" = root`, "", nil); code != 0 {
+		t.Errorf("/opt/factory no longer belongs to root: %s", out)
+	}
+	if out, code := guest(t, vm, claude.User, "test ! -L "+claude.ProjectsDir+" && echo x > "+claude.ProjectsDir+"/new", "", nil); code != 0 {
+		t.Errorf("Claude has no folder of its own for conversations: %s", out)
+	}
+}
+
+// Files in the guest are Claude's to shape, so their reported size means nothing.
+func TestReadFileLimit(t *testing.T) {
+	vm := boot(t, newVolume(t), "")
+	const size = 2 << 20
+	if out, code := guest(t, vm, claude.User, "cd /tmp && head -c 2097152 /dev/zero | tr '\\0' x > plain && ln -s /proc/cpuinfo sizeless && ln -s /dev/zero endless", "", nil); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b, err := vm.ReadFile(ctx, "/tmp/plain", size)
+	if err != nil || string(b) != strings.Repeat("x", size) {
+		t.Fatalf("a file of exactly the limit: %d bytes, %v", len(b), err)
+	}
+	for _, c := range []struct {
+		path string
+		max  int64
+	}{{"/tmp/plain", size - 1}, {"/tmp/sizeless", 64}, {"/tmp/endless", size}} {
+		// Fatal, so that nothing endless is read if limits do not work.
+		if b, err := vm.ReadFile(ctx, c.path, c.max); err == nil {
+			t.Fatalf("%s: read %d bytes past a limit of %d", c.path, len(b), c.max)
 		}
 	}
 }
