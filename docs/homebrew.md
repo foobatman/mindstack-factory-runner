@@ -3,8 +3,8 @@
 ## For a developer
 
 ```sh
-brew tap foobatman/tap https://github.com/foobatman/mindstack-factory-homebrew-tap
-brew install foobatman/tap/factory-runner   # installs the command `factory`
+brew tap foobatman/mindstack-factory https://github.com/foobatman/mindstack-factory-homebrew-tap
+brew install foobatman/mindstack-factory/factory-runner   # installs the command `factory`
 factory setup                               # image, sign-in, repos, GitHub token, checks
 brew services start factory-runner          # setup offers to do this
 factory status                              # running? what is missing? which tasks?

@@ -28,8 +28,8 @@ Once the tap is published (see [docs/homebrew.md](docs/homebrew.md), which also
 covers the background runner):
 
 ```sh
-brew tap foobatman/tap https://github.com/foobatman/mindstack-factory-homebrew-tap
-brew install foobatman/tap/factory-runner
+brew tap foobatman/mindstack-factory https://github.com/foobatman/mindstack-factory-homebrew-tap
+brew install foobatman/mindstack-factory/factory-runner
 factory setup
 brew services start factory-runner
 ```
