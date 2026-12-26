@@ -1,6 +1,6 @@
 # Closing gaps in how runners connect
 
-Status: proposed, not approved. Only the DNS fix (3a) is built. Reviewed a second time on 26
+Status: approved on 26 December 2026. Built: 3a, 3b, 3c and 3e. Reviewed a second time on 26
 December 2026 against the code of runner PR 8 and control plane PR 1
 (`claude/project-thread-2ty78r`), which added part 3 and changed parts 1 and 2.
 Parts 1 and 2 wait for those pull requests to merge, because they change the same
@@ -120,13 +120,13 @@ Automatic hand-over to a new key is not built.
 
 The microVM boundary and the site list held up in the review. These did not. "Seen"
 means it was reproduced; "read" means it follows from the code and has not been
-run in a microVM. 3a was then tested in one, in CI.
+run in a microVM. 3a, 3b and 3c were then seen in one, in CI.
 
 | # | Gap | How sure | Fix |
 | --- | --- | --- | --- |
 | a | **DNS is a way out.** The network allows DNS lookups of any name, so a task can send data to anyone as `<data>.attacker.example`, past the site list | Seen, in a microVM: `example.com` resolved | Built first, with the owner's go-ahead. Drop `AllowDNS()`: a site's own rule already allows looking up its name. New isolation check: an unlisted name does not resolve |
-| b | **A task can take over its own next run.** `PrepareScript` runs as root and changes the owner of `/task/claude/projects`, which Claude can replace with a link to `/opt/factory` or `/etc`. It could then forge the owner's answers | Seen, for the two commands involved; not in a microVM | Make `/task/claude` root's, refuse links there, `chown -h`. New case in `TestProtectedFiles` |
-| c | **The Mac can be made to run out of memory.** The conversation file's size is checked and then it is read without a limit; a link to `/dev/zero` has size 0 | Read | Read at most the limit, and only a regular file |
+| b | **A task can take over its own next run.** `PrepareScript` runs as root and changes the owner of `/task/claude/projects`, which Claude can replace with a link to `/opt/factory` or `/etc`. It could then forge the owner's answers | Seen, in a microVM | Make `/task/claude` root's, refuse links there, `chown -h`. New case in `TestProtectedFiles` |
+| c | **The Mac can be made to run out of memory.** The conversation file's size is checked and then it is read without a limit, and some files report no size | Seen, in a microVM: 2,466 bytes read past a limit of 64 | Read at most the limit, and only a regular file |
 | d | **Progress events have no limit.** 5,000 lines gave 5,003 events and 35 MB, on the Mac's disk and then in the control plane's database | Seen, with the fake provider | At most 2,000 progress events a turn, then one warning; results and questions always pass. The control plane has its own limit for each task |
 | e | **The microsandbox runtime is not checked** when it is downloaded, and it runs on the Mac itself, outside any microVM. The image's Node checksum comes from the same server as Node | Read | Pin the SHA-256 of both in the repository |
 | f | **One GitHub token serves every approved repository.** A task on one can change the others, push to `main`, merge, and approve other people's pull requests. "Work only on your own branch" is an instruction, not a limit | Read | A token for each repository (`github-token -repo owner/name`), and a warning when one token serves several. Later, the GitHub App's one-hour tokens |
