@@ -27,7 +27,7 @@ integration:
 	go test -tags integration -count=1 -v -timeout 30m ./internal/isolation
 
 # Everything pull requests cannot check, because their CI is Linux only: run it on
-# an Apple silicon Mac before pushing. Needs a built image and no runner running.
+# an Apple silicon Mac once, before opening one. Needs a built image and no runner running.
 # It installs the build with Homebrew and removes it again.
 check-mac: VERSION = v$(shell cat VERSION).0-dev.$(shell git rev-parse --short=7 HEAD)
 check-mac:
