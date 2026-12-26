@@ -98,6 +98,7 @@ func New(ctx context.Context, o Options) (*Manager, error) {
 		}
 		// The runner died during a turn, so its input goes round again.
 		if t.Current != nil {
+			t.Current.Killed = t.Current.Begun
 			t.Pending = append([]Input{*t.Current}, t.Pending...)
 			t.Current = nil
 		}
@@ -347,6 +348,7 @@ func (m *Manager) Tick() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pauseLocked()
+	m.showPausedLocked()
 	m.scheduleLocked()
 }
 

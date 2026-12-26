@@ -21,7 +21,7 @@ func described(t *testing.T, dir config.Dir, running bool, now time.Time) string
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Join(Describe(dir, id, running, false, now), "\n")
+	return strings.Join(Describe(dir, id, Runner{Running: running}, now), "\n")
 }
 
 func writeStatus(t *testing.T, dir config.Dir, s Status) {
@@ -306,7 +306,7 @@ func TestOutdatedRunnerWithoutAStatusFile(t *testing.T) {
 	id, _ := Load(dir)
 	now := time.Now()
 	line := func(running, outdated bool) string {
-		return strings.Join(Describe(dir, id, running, outdated, now), "\n")
+		return strings.Join(Describe(dir, id, Runner{Running: running, Outdated: outdated}, now), "\n")
 	}
 	if got := line(true, true); got != "not known: restart the runner" {
 		t.Errorf("%q", got)
@@ -317,5 +317,21 @@ func TestOutdatedRunnerWithoutAStatusFile(t *testing.T) {
 	writeStatus(t, dir, Status{RunnerID: "r1", Connected: true, LastContact: now})
 	if got := line(true, true); !strings.HasPrefix(got, "connected (") {
 		t.Errorf("with a file: %q", got)
+	}
+}
+
+// A pause that has begun is not announced as something to come. A refusal that
+// only a new enrollment ends does not promise that the tasks go on.
+func TestDescribePausedTasks(t *testing.T) {
+	_, dir, _ := enrolled(t)
+	id, _ := Load(dir)
+	now := time.Now()
+	for code, want := range map[string]string{"internal": "Its tasks are paused now and go on by themselves", "clock_skew": "Its tasks are paused now and go on by themselves",
+		"unknown_runner": "Its tasks are paused now, and unenrolling stops them"} {
+		writeStatus(t, dir, Status{RunnerID: "r1", Trouble: &Trouble{Kind: troubleRefused, Code: code, Since: now}})
+		got := strings.Join(Describe(dir, id, Runner{Running: true, Paused: true}, now), "\n")
+		if !strings.Contains(got, want) || strings.Contains(got, "90 seconds") {
+			t.Errorf("%s: %q", code, got)
+		}
 	}
 }

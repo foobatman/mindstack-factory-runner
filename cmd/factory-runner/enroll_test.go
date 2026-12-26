@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -439,4 +440,103 @@ func TestStopReasonIsRightElsewhere(t *testing.T) {
 		return
 	}
 	t.Fatal("no command")
+}
+
+func TestPausedTaskSaysWhy(t *testing.T) {
+	dir, _ := freshMac(t)
+	saveTask(t, dir, runner.Task{ID: "t-1", State: runner.Queued, Paused: true, Remote: true, Repo: "o/r"})
+	saveTask(t, dir, runner.Task{ID: "t-2", State: runner.Queued, Repo: "o/r"})
+	saveTask(t, dir, runner.Task{ID: "t-3", State: runner.Stopped, Paused: true, Remote: true, Repo: "o/r"})
+	list := func() string {
+		var out bytes.Buffer
+		if err := listTasks(dir, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	// What a stopped runner left behind says nothing about now.
+	if got := list(); strings.Contains(got, "paused") {
+		t.Errorf("without a runner: %s", got)
+	}
+	l, err := lockRunner(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	got := list()
+	has(t, got, "t-1  paused   o/r  no contact with the control plane; it goes on by itself once they are connected again\n")
+	has(t, got, "t-2  queued   o/r  \n")
+	has(t, got, "t-3  stopped  o/r  \n")
+}
+
+// The status line speaks of the pause as something to come only until it is here.
+func TestStatusSaysTasksArePaused(t *testing.T) {
+	dir, cp := freshMac(t)
+	c, _ := typing("")
+	if err := run(context.Background(), []string{"enroll", "-yes", "-url", cp.url, "CODE"}, c); err != nil {
+		t.Fatal(err)
+	}
+	id, err := uplink.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteJSON(dir.Path("logs", "control-plane-status.json"), map[string]any{"runner_id": id.RunnerID,
+		"last_contact": time.Now().Add(-2 * time.Minute),
+		"trouble":      map[string]any{"text": "connection refused", "since": time.Now().Add(-2 * time.Minute)}}); err != nil {
+		t.Fatal(err)
+	}
+	says := func() string {
+		s, err := connection(dir, true, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	saveTask(t, dir, runner.Task{ID: "t-1", State: runner.Queued, Paused: true, Remote: true, RunnerID: "r-older", Repo: "o/r"})
+	has(t, says(), "Its tasks pause after 90 seconds without contact")
+	saveTask(t, dir, runner.Task{ID: "t-2", State: runner.Queued, Paused: true, Remote: true, RunnerID: id.RunnerID, Repo: "o/r"})
+	has(t, says(), "Its tasks are paused now and go on by themselves when it is back")
+	if strings.Contains(says(), "90 seconds") {
+		t.Error(says())
+	}
+}
+
+func TestWatchDoesNotRepeatItself(t *testing.T) {
+	var out bytes.Buffer
+	w := watcher{id: "t-1", out: &out}
+	for i, e := range []protocol.Event{
+		{Type: protocol.EventQueued},
+		{Type: protocol.EventStarted},
+		{Type: protocol.EventProgress, Text: "working"},
+		{Type: protocol.EventWarning, Text: "paused"},
+		{Type: protocol.EventStarted},
+		{Type: protocol.EventProgress, Text: "It is\ndone."},
+		{Type: protocol.EventWarning, Text: "2 actions were refused"},
+		{Type: protocol.EventResult, Text: "It is\ndone."},
+		{Type: protocol.EventStarted},
+		{Type: protocol.EventResult, Text: "It is\ndone."}, // nothing just above it
+		{Type: protocol.EventStarted},
+		{Type: protocol.EventProgress, Text: "nearly"},
+		{Type: protocol.EventResult, Text: "other"},
+		{Type: protocol.EventStarted},
+		{Type: protocol.EventResult},
+	} {
+		e.N = i + 1
+		w.show(e)
+		w.show(e) // the log is read from its start each time
+	}
+	var got []string
+	stamp := len(time.TimeOnly) + 1
+	for _, l := range strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n") {
+		if len(l) > stamp && l[2] == ':' {
+			l = l[stamp:]
+		}
+		got = append(got, strings.TrimRight(l, " "))
+	}
+	want := []string{"queued", "started", "progress  working", "warning   paused", "continued", "progress  It is", "done.",
+		"warning   2 actions were refused", "result    (the text above)", "continued", "result    It is", "done.",
+		"continued", "progress  nearly", "result    other", "continued", "result"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
 }

@@ -85,6 +85,10 @@ with Homebrew. Then:
 ./factory runner logs -f
 ```
 
+`task watch` shows `continued` when a task goes on after an answer, a follow-up or
+an interruption, and `(the text above)` when the result only repeats the last
+progress text.
+
 `-h` after any command explains it and does nothing else. Options may come before
 or after the other arguments. A prompt may begin with a dash: after the
 repository, only an argument that is exactly an option (`-profile node`,
@@ -127,7 +131,8 @@ with `factory runner task start` stay on your Mac.
   or its clock was changed it cannot tell, and says so. A runner that is running
   when you enroll connects by itself within a few seconds.
 - **Losing the connection.** After about 90 seconds without contact, tasks from
-  the control plane pause; they go on when it is back. Your own tasks are not
+  the control plane pause; they go on by themselves when it is back, where Claude
+  left off. `factory runner status` shows them as paused. Your own tasks are not
   affected.
 - **Being disconnected.** If the control plane revokes this Mac, its tasks stop
   and a notification appears. `factory runner status` keeps saying so until you

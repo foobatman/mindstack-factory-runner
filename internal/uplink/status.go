@@ -362,10 +362,17 @@ func reason(err error) string {
 	return err.Error()
 }
 
+// Runner is what Describe has to know about the runner on this Mac.
+type Runner struct {
+	Running  bool // one is up now
+	Outdated bool // it is of another version than this program
+	Paused   bool // tasks from the control plane are paused now
+}
+
 // Describe says, for people, how the link to the control plane is doing, a line
-// each. running is whether a runner is up now.
-// outdated says that it is of another version than this program.
-func Describe(dir config.Dir, id *Identity, running, outdated bool, now time.Time) []string {
+// each.
+func Describe(dir config.Dir, id *Identity, r Runner, now time.Time) []string {
+	running := r.Running
 	s := readStatus(dir)
 	if id == nil {
 		if s.Disconnected == nil {
@@ -383,7 +390,7 @@ func Describe(dir config.Dir, id *Identity, running, outdated bool, now time.Tim
 		return []string{fmt.Sprintf("%s. Its old settings are still there and must go before you enroll: if this message stays, "+
 			"make sure that you can write to %s, then run factory runner unenroll", disconnectedLine(s), dir.Path("config"))}
 	}
-	if running && outdated && s.RunnerID == "" { // it may be from before there was a status file
+	if running && r.Outdated && s.RunnerID == "" { // it may be from before there was a status file
 		return []string{"not known: restart the runner"}
 	}
 	age := now.Sub(s.LastContact)
@@ -400,7 +407,11 @@ func Describe(dir config.Dir, id *Identity, running, outdated bool, now time.Tim
 		clock = nil
 	}
 	const soon = "This can take up to 30 seconds"
-	const pauses = "Its tasks pause after 90 seconds without contact and go on when it is back"
+	pause, goOn := "Its tasks pause after 90 seconds without contact", " and go on when it is back"
+	if r.Paused {
+		pause, goOn = "Its tasks are paused now", " and go on by themselves when it is back"
+	}
+	pauses := pause + goOn
 	notCurrent := s.Trouble != nil && s.Trouble.Kind == troubleNotCurrent
 	// While the clock is the trouble, times it gave earlier cannot be compared with
 	// what it says now, so none is shown.
@@ -424,7 +435,7 @@ func Describe(dir config.Dir, id *Identity, running, outdated bool, now time.Tim
 		tasks := pauses
 		switch protocol.ErrorCode(s.Trouble.Code) {
 		case protocol.CodeUnknownRunner, protocol.CodeBadSignature: // only a new enrollment helps
-			tasks = "Its tasks pause after 90 seconds without contact, and unenrolling stops them"
+			tasks = pause + ", and unenrolling stops them"
 		}
 		if wrongClock {
 			return []string{fmt.Sprintf("refused: %s. %s", refusedBecause(s.Trouble, clock), tasks)}

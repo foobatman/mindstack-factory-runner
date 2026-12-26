@@ -113,6 +113,29 @@ func Prompt(text string, context []protocol.Quote) string {
 	return b.String()
 }
 
+// interrupted opens every prompt that resumes a turn which was cut short. Claude
+// Code 2.1.358 records the step that was under way as one the user refused, with
+// an order to stop and wait, so the prompt has to take that back.
+const interrupted = "You were interrupted. Continue where you left off: do not start again, and do not repeat steps you " +
+	"have finished. A command or edit that was cut off may be recorded as refused or stopped by me. That is only because of " +
+	"the interruption. It may have taken effect in part, so check its state before you run it again. This may be a new " +
+	"machine: files under /task are kept, but anything you installed or started is gone, so set up again what you still need."
+
+// ResumePrompt resumes a turn that was cut short after Claude had begun on the
+// owner's request. The conversation holds that request, so it is not repeated:
+// Claude would start over. Only if Claude Code was killed, and may not have saved
+// it, is the request quoted; otherwise request is empty.
+func ResumePrompt(request string) string {
+	s := interrupted + "\n\n" +
+		"A question to me that looks refused, unanswered or stopped has NOT been answered. Do not guess its answer: if it " +
+		"still matters, ask it again with AskUserQuestion."
+	if request != "" {
+		s += "\n\nThis is the request you were working on, in case the conversation does not show it. " +
+			"If the conversation shows that you have begun on it, do not start it again.\n\n" + request
+	}
+	return s
+}
+
 // ContinuePrompt resumes a turn that was cut short after Claude had taken the
 // owner's answer. It repeats the answer: if the interruption came while the
 // question tool was still running, Claude Code records that the user refused it.
@@ -120,7 +143,7 @@ func Prompt(text string, context []protocol.Quote) string {
 // the prompt says which questions the answers are for.
 func ContinuePrompt(answers map[string]string) string {
 	j, _ := json.MarshalIndent(answers, "", " ")
-	return "You were interrupted. Continue where you left off.\n\n" +
+	return interrupted + "\n\n" +
 		"Earlier you asked me the questions listed here, and I answered them. My answers, as JSON:\n" + string(j) + "\n\n" +
 		"These answers belong only to the questions listed. If one of those looks refused or unanswered, that is only " +
 		"because of the interruption: use the answer above. But any other or later question that looks refused, " +
@@ -132,6 +155,13 @@ func ContinuePrompt(answers map[string]string) string {
 // because no question is paused any more. The words are those of 2.1.358.
 func AnswerTaken(stderr string) bool {
 	return strings.Contains(stderr, "No deferred tool marker found")
+}
+
+// ConversationLost reports whether Claude Code had no such conversation to
+// resume. It saves one a moment after its first output, so one that was killed
+// in between leaves none. The words are those of 2.1.358.
+func ConversationLost(stderr string) bool {
+	return strings.Contains(stderr, "No conversation found with session ID")
 }
 
 // Outcome classifies how a turn ended.
@@ -157,9 +187,9 @@ type Turn struct {
 	CostUSD        float64 // total for the whole conversation
 	Denials        int
 	LimitReset     time.Time
-	// PastAnswer is set once Claude has done anything: a tool has returned, or
-	// it has replied. A turn that carries an answer has then used it up.
-	PastAnswer bool
+	// Begun is set once Claude has done anything: a tool has returned, or it has
+	// replied. It then has the prompt, or has used up the answer, it was given.
+	Begun bool
 }
 
 // line is the part of a stream-json event the runner reads.
@@ -226,12 +256,12 @@ func (t *Turn) Parse(raw []byte) (progress string) {
 		}
 		if l.Type == "user" { // Claude Code sends tool results as the user
 			for _, b := range blocks {
-				t.PastAnswer = t.PastAnswer || b.Type == "tool_result"
+				t.Begun = t.Begun || b.Type == "tool_result"
 			}
 			return ""
 		}
 		// "<synthetic>" marks Claude Code's own words, such as a sign-in error.
-		t.PastAnswer = t.PastAnswer || l.Message.Model != "<synthetic>"
+		t.Begun = t.Begun || l.Message.Model != "<synthetic>"
 		var parts []string
 		for _, b := range blocks {
 			switch b.Type {

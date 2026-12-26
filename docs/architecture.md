@@ -49,7 +49,9 @@ decoded strictly, everything else leniently.
   turns; the input goes back to the queue without using an attempt, and none of
   them starts before a sync succeeds. That holds after a restart too. Waiting
   questions stay open and local tasks are not touched. The clock is Go's
-  monotonic one, which stands still while the Mac sleeps. The runner gives up a
+  monotonic one, which stands still while the Mac sleeps. A paused task's state
+  stays "queued"; `paused` in its file is only for `status` and `task list`, which
+  ignore it when no runner is up. The runner gives up a
   held sync when its report changes, which does not renew the lease, so once a
   third of the lease has gone by it lets one complete. A call times out after 30
   seconds, so that one lost reply does not cause a pause. A lease under 60 seconds
@@ -138,9 +140,33 @@ One run, in `internal/runner/execute.go`:
 4. Copy the conversation out, then destroy the microVM.
 
 The input of a turn is saved with the task until the turn's result is recorded,
-so a runner that dies mid-turn runs it again. An answer is the exception: see
-below. A turn that finishes or asks a question just as the runner shuts down is
-recorded as usual and not run again.
+so a runner that dies mid-turn runs it again. A turn that finishes or asks a
+question just as the runner shuts down is recorded as usual and not run again.
+
+### Going on after an interruption
+
+A turn can be cut short by a pause, a shutdown, a crash or a failed attempt. Its
+input goes back to the front of the queue, and follow-ups stay separate behind it.
+What Claude is then sent depends on how far it had got (`Input.resume`). Answers
+have rules of their own: see Questions.
+
+- **Claude had begun** (a reply or a tool result was seen; Claude Code's own
+  messages do not count): a prompt to continue (`claude.ResumePrompt`). The
+  conversation holds the request already, and sent again it reads as a new one, so
+  Claude would start over. That it had begun, and the session ID, are saved the
+  moment they are known, so this holds after a crash.
+- **It had not:** the request as it was.
+- **It had begun but was killed** before a result: Claude Code saves the
+  conversation a moment after its output, so the prompt to continue also quotes the
+  request, in case it is missing. If the whole conversation is missing ("No
+  conversation found"), the request starts again in a new one, with a warning and
+  without using an attempt.
+
+When interrupted, Claude Code 2.1.358 keeps the turn so far, but records the step
+that was running as refused by the user, with an order to stop and wait. So the
+prompt says that this was only the interruption, that the step may have taken
+effect in part and its state must be checked, and that what was installed or
+started is gone, because the microVM is new.
 
 ## Questions
 

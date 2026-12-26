@@ -190,7 +190,8 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 	if turn.SessionID != "" {
 		t.SessionID = turn.SessionID
 	}
-	requeue := func() { t.Pending = append([]Input{in.resume(turn)}, t.Pending...) }
+	killed := turn.Outcome == "" // noted now, because an error becomes an outcome below
+	requeue := func() { t.Pending = append([]Input{in.resume(turn, killed)}, t.Pending...) }
 	if r.stopped {
 		return false
 	}
@@ -215,6 +216,15 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 	// The input is not an answer any more, so this happens once.
 	if errors.Is(err, errAnswerTaken) {
 		requeue()
+		return true
+	}
+	// Nothing was run, so it is no attempt. A new conversation is begun, so this
+	// happens once. An answer is of no use without its question, so that fails.
+	if errors.Is(err, errConversationLost) && in.QuestionID == "" {
+		t.SessionID, in.Begun, in.Killed = "", false, false
+		t.Pending = append([]Input{in}, t.Pending...)
+		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning,
+			Text: "Claude's conversation was not saved when it was cut off, so this request starts again in a new one"})
 		return true
 	}
 	if turn.Denials > 0 {
@@ -294,6 +304,27 @@ func (m *Manager) waitLocked(ctx context.Context, r *run, t *Task) bool {
 // errAnswerTaken means Claude had already taken the answer it was sent.
 var errAnswerTaken = errors.New("Claude has already taken this answer")
 
+// errConversationLost means there was no conversation to resume.
+var errConversationLost = errors.New("Claude's conversation was not saved, so it cannot be resumed")
+
+// begun saves that Claude has begun on the input under way, and in which
+// conversation: after a crash nothing else says so.
+func (m *Manager) begun(id string, r *run, session string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.tasks[id]
+	if t == nil || t.Current == nil || t.Current.QuestionID != "" || r.stopped {
+		return
+	}
+	in := *t.Current // a copy, because others may hold the old one
+	in.Begun = true
+	t.Current = &in
+	if session != "" {
+		t.SessionID = session
+	}
+	m.saveLocked(t)
+}
+
 // turn runs one claude -p process.
 func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in Input, token string, red *redact.Redactor) (*claude.Turn, error) {
 	turn := &claude.Turn{}
@@ -310,6 +341,12 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 	var stdin []byte
 	switch {
 	case in.answer(): // a resume with no prompt completes the paused tool call
+	case in.Begun && t.SessionID != "":
+		request := ""
+		if in.Killed {
+			request = claude.Prompt(in.Text, in.Context)
+		}
+		stdin = []byte(claude.ResumePrompt(request))
 	case t.SessionID == "":
 		stdin = []byte(claude.FirstPrompt(t.Repo, t.Branch, in.Text, in.Context))
 	default:
@@ -343,7 +380,11 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 			if size += len(clean); size <= maxTraceBytes {
 				fmt.Fprintln(trace, clean)
 			}
+			before := turn.Begun
 			progress := turn.Parse([]byte(raw))
+			if turn.Begun && !before {
+				m.begun(t.ID, r, turn.SessionID)
+			}
 			if progress != "" {
 				m.mu.Lock()
 				if live := m.tasks[t.ID]; live != nil && !r.stopped {
@@ -409,6 +450,10 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 		}
 		m.mu.Unlock()
 	}
+	// This comes with a failed result, which does not give the reason.
+	if t.SessionID != "" && !turn.Begun && turn.Outcome != claude.Done && claude.ConversationLost(string(stderr)) {
+		return turn, errConversationLost
+	}
 	if turn.Outcome != "" {
 		return turn, nil
 	}
@@ -416,7 +461,7 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 		return turn, fmt.Errorf("run passed its %s limit", m.RunLength)
 	}
 	if in.answer() && claude.AnswerTaken(string(stderr)) {
-		turn.PastAnswer = true
+		turn.Begun = true
 		return turn, errAnswerTaken
 	}
 	return turn, fmt.Errorf("claude ended without a result (exit %d, %v): %s", code, execErr, red.String(string(stderr)))
@@ -501,6 +546,7 @@ func (m *Manager) saveLocked(t *Task) error {
 	if m.tasks[t.ID] != t {
 		return nil
 	}
+	t.Paused = t.State == Queued && m.pausedLocked(t)
 	err := config.WriteJSON(m.Dir.Path("tasks", t.ID+".json"), t)
 	if err != nil {
 		m.Log.Error("saving task", "task", t.ID, "error", err)

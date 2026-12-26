@@ -31,20 +31,33 @@ type Input struct {
 	QuestionID string           `json:"question_id,omitempty"`
 	// Answers is what the answer file will hold: see claude.Answers.
 	Answers map[string]string `json:"answers,omitempty"`
+	// Begun says that Claude has begun on the text, so it is asked to continue
+	// instead of being sent the text again. Killed says that it was cut off
+	// without a result, so the conversation may lack the text.
+	Begun  bool `json:"begun,omitempty"`
+	Killed bool `json:"killed,omitempty"`
 }
 
 // answer reports whether the input completes a paused question, and so must be
 // sent without a prompt.
 func (in Input) answer() bool { return in.QuestionID != "" && in.Text == "" }
 
-// resume is the input for running a turn again that was cut short.
+// resume is the input for running a turn again that was cut short. killed says
+// that it ended without a result.
+//
+// A text that Claude has begun on is in the conversation. Sent again, it reads as
+// a new request, and Claude starts over. One it has not begun on is sent as it was.
 //
 // Claude Code takes an answer once. After that it refuses to resume without a
 // prompt, so it is asked to continue. Before that a prompt would drop the paused
 // question, so the answer is sent as it was. The answer file is written either
 // way, because a killed Claude Code may not have saved that it took the answer.
-func (in Input) resume(turn *claude.Turn) Input {
-	if in.answer() && turn.PastAnswer {
+func (in Input) resume(turn *claude.Turn, killed bool) Input {
+	switch {
+	case in.QuestionID == "":
+		in.Begun = in.Begun || turn.Begun
+		in.Killed = in.Begun && killed
+	case in.answer() && turn.Begun:
 		in.Text = claude.ContinuePrompt(in.Answers)
 	}
 	return in
@@ -94,9 +107,12 @@ type Task struct {
 	Pending   []Input   `json:"pending,omitempty"`
 	Current   *Input    `json:"current,omitempty"` // the input of the turn under way
 	Question  *Question `json:"question,omitempty"`
-	Note      string    `json:"note,omitempty"`
-	CostUSD   float64   `json:"cost_usd,omitempty"`
-	Events    int       `json:"events"`
+	// Paused says that a queued task waits for contact with the control plane. It
+	// is for people, who see it through the task file; pausedLocked decides.
+	Paused  bool    `json:"paused,omitempty"`
+	Note    string  `json:"note,omitempty"`
+	CostUSD float64 `json:"cost_usd,omitempty"`
+	Events  int     `json:"events"`
 	// Remote marks a task the control plane sent. Only those are reported to
 	// it, and only those can it act on.
 	Remote bool `json:"remote,omitempty"`

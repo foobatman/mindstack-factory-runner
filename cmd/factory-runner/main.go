@@ -301,12 +301,17 @@ func listTasks(dir config.Dir, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	running := runnerRunning(dir)
 	for _, e := range entries {
 		if id, ok := strings.CutSuffix(e.Name(), ".json"); ok {
 			if t, err := loadTask(dir, id); err == nil {
+				t.Paused = t.Paused && running // or it is what a stopped runner left behind
 				line := taskLine(t)
-				if t.State == runner.Waiting {
+				switch {
+				case t.State == runner.Waiting:
 					line += "Claude needs an answer: run factory runner task answer " + t.ID
+				case paused(t):
+					line += "no contact with the control plane; it goes on by itself once they are connected again"
 				}
 				fmt.Fprintln(out, line)
 			}
@@ -322,8 +327,15 @@ func taskLine(t runner.Task) string {
 	if t.State == runner.Failed { // it stays in the record when the task goes on
 		note = strings.NewReplacer("\n", " ", "\t", " ").Replace(plain(t.Note))
 	}
-	return fmt.Sprintf("%s  %-8s %s  %s", t.ID, t.State, t.Repo, note)
+	state := string(t.State)
+	if paused(t) {
+		state = "paused"
+	}
+	return fmt.Sprintf("%s  %-8s %s  %s", t.ID, state, t.Repo, note)
 }
+
+// paused reports whether a task waits for contact with the control plane.
+func paused(t runner.Task) bool { return t.Paused && t.State == runner.Queued }
 
 // plain strips control characters, so text from Claude cannot drive the terminal.
 func plain(s string) string {
@@ -340,7 +352,7 @@ func watch(ctx context.Context, dir config.Dir, id string) error {
 	if _, err := loadTask(dir, id); err != nil {
 		return err
 	}
-	last := 0
+	w := watcher{id: id, out: os.Stdout}
 	for {
 		f, err := os.Open(dir.Path("traces", id, "events.jsonl"))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -353,15 +365,7 @@ func watch(ctx context.Context, dir config.Dir, id string) error {
 				if d.Decode(&e) != nil {
 					break
 				}
-				if e.N <= last {
-					continue
-				}
-				last = e.N
-				fmt.Printf("%s %-9s %s\n", e.Time.Local().Format(time.TimeOnly), e.Type, plain(e.Text))
-				if e.Type == protocol.EventQuestion {
-					printQuestions(os.Stdout, e.Questions)
-					fmt.Println("answer with: factory runner task answer", id)
-				}
+				w.show(e)
 			}
 			f.Close()
 		}
@@ -370,6 +374,42 @@ func watch(ctx context.Context, dir config.Dir, id string) error {
 			return nil
 		case <-time.After(time.Second):
 		}
+	}
+}
+
+// watcher prints a task's events, each once.
+type watcher struct {
+	id      string
+	out     io.Writer
+	last    int
+	started bool
+	above   string // the last progress text of this turn
+}
+
+func (w *watcher) show(e protocol.Event) {
+	if e.N <= w.last {
+		return
+	}
+	w.last = e.N
+	kind, text := string(e.Type), plain(e.Text)
+	switch e.Type {
+	case protocol.EventStarted:
+		// Every turn starts, also after an answer or a pause.
+		if w.started {
+			kind = "continued"
+		}
+		w.started, w.above = true, ""
+	case protocol.EventProgress:
+		w.above = text
+	case protocol.EventResult: // most often Claude's last words, which were progress too
+		if text != "" && text == w.above {
+			text = "(the text above)"
+		}
+	}
+	fmt.Fprintf(w.out, "%s %-9s %s\n", e.Time.Local().Format(time.TimeOnly), kind, text)
+	if e.Type == protocol.EventQuestion {
+		printQuestions(w.out, e.Questions)
+		fmt.Fprintln(w.out, "answer with: factory runner task answer", w.id)
 	}
 }
 
