@@ -122,7 +122,7 @@ func TestRelease(t *testing.T) {
 			}
 			if c.made != "" {
 				for _, want := range []string{"make check-mac VERSION=" + c.made + "\n",
-					"gh release create " + c.made + " dist/factory-" + c.made + "-darwin-arm64.tar.gz dist/SHA256SUMS", "--prerelease"} {
+					"gh release create " + c.made + " dist/factory-" + c.made + "-darwin-arm64.tar.gz dist/factory dist/SHA256SUMS", "--prerelease"} {
 					if !strings.Contains(string(changes), want) {
 						t.Errorf("missing %q in %q", want, changes)
 					}

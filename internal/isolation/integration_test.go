@@ -2,7 +2,7 @@
 
 // Integration tests boot real microVMs from the built image. Run them with
 // "make integration" on an Apple silicon Mac or a Linux machine with KVM, after
-// "factory image build". Stop "factory run" first.
+// "factory runner image build". Stop "factory runner run" first.
 //
 // No Claude account or GitHub token is needed. The tests that run Claude Code
 // use a stand-in model inside the microVM and made-up tokens.
@@ -42,7 +42,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	if !provider.HasImage(context.Background()) {
-		println("no microVM image: run factory image build first")
+		println("no microVM image: run factory runner image build first")
 		os.Exit(1)
 	}
 	os.Exit(m.Run())

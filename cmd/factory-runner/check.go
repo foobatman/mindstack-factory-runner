@@ -26,7 +26,7 @@ func login(ctx context.Context, dir config.Dir) error {
 		return err
 	}
 	if !p.HasImage(ctx) {
-		return errors.New("build the image first: factory image build")
+		return errors.New("build the image first: factory runner image build")
 	}
 	network, err := sandbox.NetworkFor("login")
 	if err != nil {
@@ -64,7 +64,7 @@ func verify(ctx context.Context, dir config.Dir, args []string) error {
 		return err
 	}
 	if !p.HasImage(ctx) {
-		return errors.New("build the image first: factory image build")
+		return errors.New("build the image first: factory runner image build")
 	}
 	github, err := dir.Secret(runner.GitHubToken)
 	if err != nil {

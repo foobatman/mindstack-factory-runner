@@ -60,16 +60,16 @@ GitHub releases, Docker Hub, Ubuntu, nodejs.org, npm and Playwright's download
 host):
 
 ```sh
-./factory image build      # downloads the microsandbox runtime, then builds the guest image
-./factory verify           # isolation checks, by hand
+./factory runner image build      # downloads the microsandbox runtime, then builds the guest image
+./factory runner verify           # isolation checks, by hand
 make integration           # the same checks and more, as tests
 ```
 
 The image took about 4 minutes to build on a MacBook Air. No Docker is needed,
 and `make integration` needs no Claude account or GitHub token.
 
-**Only for running real tasks:** `factory login`, `factory repo add` and
-`factory github-token`, as in the [README](README.md). These are the developer's
+**Only for running real tasks:** `factory runner login`, `factory runner repo add` and
+`factory runner github-token`, as in the [README](README.md). These are the developer's
 own credentials. Never ask for them, type them or read them for the developer.
 
 ## 3. Commands
@@ -77,16 +77,16 @@ own credentials. Never ask for them, type them or read them for the developer.
 | Command | What it does | When |
 | --- | --- | --- |
 | `make test` | Vet (including integration test files) and unit tests with the race detector | Every change |
-| `make build` | Builds `./factory` | Every change to `cmd/` or `internal/` |
+| `make build` | Builds `./factory-runner`, and `./factory`, which runs it as `./factory runner` | Every change to `cmd/` or `internal/` |
 | `make check-mac` | What pull request CI cannot test, on a Mac | Before pushing to a pull request |
 | `make release` | Publishes `main` as a pre-release, from a Mac | Only when the developer asks |
 | `make integration` | Boots real microVMs and checks isolation | Any change to the sandbox, network, image, harness or a pinned version |
-| `./factory image build` | Rebuilds the guest image | After anything in `internal/image` changes |
+| `./factory runner image build` | Rebuilds the guest image | After anything in `internal/image` changes |
 | `go test -run TestName ./internal/runner` | One test | While working |
-| `./factory status`, `./factory logs` | Whether a runner is up, and what it did | Before stopping one |
+| `./factory runner status`, `./factory runner logs` | Whether a runner is up, and what it did | Before stopping one |
 
 Stop the runner before `make integration`: a starting runner removes every
-`mf-` microVM. It may be running in the background (`factory status`). Never
+`mf-` microVM. It may be running in the background (`factory runner status`). Never
 stop a runner the developer is using without asking.
 
 GitHub Actions:
@@ -107,7 +107,7 @@ make check-mac
 
 It runs the unit and isolation tests, packs the release archive and installs it
 with Homebrew. It needs a built image and no runner running (ask before stopping
-a developer's), and it refuses while `factory-runner` is installed. If your
+a developer's), and it refuses while `factory` or `factory-runner` is installed. If your
 session has no Mac, say plainly in the pull request that it was not run and that
 `make check-mac` must be.
 
@@ -119,14 +119,14 @@ decision: run it only when asked.
 | Path | Holds |
 | --- | --- |
 | `protocol/` | Messages shared with the control plane, signing and replay checks |
-| `cmd/factory/` | The command line: setup, the runner process, task commands |
+| `cmd/factory-runner/` | The command line: setup, the runner process, task commands |
 | `internal/runner/` | Task states, queue, slots, turns, traces |
 | `internal/claude/` | How Claude Code is launched and its output read |
 | `internal/sandbox/` | The microVM interface and network allowlist; `msb/` is the only code that imports microsandbox |
 | `internal/image/` | Files baked into the guest image |
-| `internal/isolation/` | Isolation checks, used by `factory verify` and the integration tests |
+| `internal/isolation/` | Isolation checks, used by `factory runner verify` and the integration tests |
 | `internal/config/` | The runner's folder, release limits, memory |
-| `packaging/` | Promotion, and `homebrew/`: formula generator and tap publishing |
+| `packaging/` | The shared `factory` command, promotion, and `homebrew/`: formula generator and tap publishing |
 
 At run time everything lives in `~/.mindstack-factory`. `FACTORY_HOME` moves it;
 unit tests use that, and integration tests use whichever folder holds the image.
@@ -169,11 +169,11 @@ unit tests use that, and integration tests use whichever folder holds the image.
 | Symptom | Cause and fix |
 | --- | --- |
 | Build errors such as `undefined: MountSpec` in microsandbox | cgo is off. Install a C compiler; set `CGO_ENABLED=1` |
-| `no microVM image` | Run `./factory image build` |
+| `no microVM image` | Run `./factory runner image build` |
 | `an image build is already running` | Wait for the other build, or stop it |
 | A microVM will not start on Linux | No KVM, or your user cannot write `/dev/kvm` |
 | `failed to store secret` with a DBus error | Linux with no desktop keyring. For tests, `MSB_SECRET_STORE=file make integration` keeps the made-up token in a private file |
 | A blocked site answers with `403 network_policy_denied` | Expected: the filter replies instead of closing the connection |
 | Claude cannot run any command | The tool list in `internal/claude` or the permission flags changed |
 | Claude Code will not start: `bubblewrap is required` | The image is missing `bubblewrap`; rebuild it |
-| `the runner did not respond` | `factory run` is not open |
+| `the runner did not respond` | `factory runner run` is not open |

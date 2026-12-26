@@ -180,7 +180,7 @@ func (m *Manager) startLocked(c *protocol.Command, existing *Task) error {
 	case m.draining:
 		return errors.New("runner is draining")
 	case !cfg.RepoApproved(c.Repo):
-		return fmt.Errorf("repo %s is not approved on this Mac (factory repo add %s)", c.Repo, c.Repo)
+		return fmt.Errorf("repo %s is not approved on this Mac (factory runner repo add %s)", c.Repo, c.Repo)
 	}
 	if _, err := sandbox.NetworkFor(c.Profile); err != nil || c.Profile == "login" {
 		return fmt.Errorf("network profile %q is not allowed for tasks", c.Profile)

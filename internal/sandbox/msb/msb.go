@@ -53,7 +53,7 @@ func network(n sandbox.Network) *m.NetworkConfig {
 		Rules:          []m.PolicyRule{m.Rule.AllowDNS()},
 		TLS:            &m.TLSConfig{Bypass: n.Bypass()},
 		// Strict mode refuses named sites it cannot inspect, which would
-		// force the filter to read Anthropic traffic. factory verify checks
+		// force the filter to read Anthropic traffic. factory runner verify checks
 		// that the allowlist still holds without it.
 		DisableStrict: true,
 	}

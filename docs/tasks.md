@@ -18,16 +18,16 @@ tests pass on Linux. "Proved" means it was seen working for real.
 | A9 | Task manager: slots, memory check, queue order, 5-minute hold, stop, retries, restart | Written |
 | A10 | Local commands through the spool folder (no port) | Written |
 | A11 | Sign-in with `claude setup-token` in a microVM | Written, not run |
-| A12 | `factory verify` isolation checks and `factory doctor` | Proved on a Mac: image built, all 19 checks passed |
+| A12 | `factory runner verify` isolation checks and `factory runner doctor` | Proved on a Mac: image built, all 19 checks passed |
 
 ## B. Phase 0 gates, on a real Mac
 
 | # | Gate | How |
 | --- | --- | --- |
-| B1 | Image builds and boots (passed) | `factory image build` |
-| B2 | Mac files, local network, unlisted sites and direct IPs are refused (passed) | `factory verify` |
-| B3 | GitHub inspected, Anthropic not, both limited to the list (passed) | `factory verify` |
-| B4 | Git and `gh` work with only the placeholder token | `factory verify -repo` and a real task |
+| B1 | Image builds and boots (passed) | `factory runner image build` |
+| B2 | Mac files, local network, unlisted sites and direct IPs are refused (passed) | `factory runner verify` |
+| B3 | GitHub inspected, Anthropic not, both limited to the list (passed) | `factory runner verify` |
+| B4 | Git and `gh` work with only the placeholder token | `factory runner verify -repo` and a real task |
 | B5 | Commands Claude runs cannot see the Claude token (passed with a stand-in model) | Ask a task to search its environment and `/proc` for it |
 | B6 | Test suite, database and browser fit in 4 GB | A real task on the first repo, watching memory |
 | B7 | One sign-in works in several microVMs, over a week | Run tasks side by side |
@@ -50,15 +50,15 @@ tests pass on Linux. "Proved" means it was seen working for real.
 - C7 Delete clones 7 days after a task closes; close quiet tasks after 14 days
 - C8 Signed and notarized installer, start at login, signed updates with rollback.
   Start at login is done through Homebrew ([homebrew.md](homebrew.md)):
-  `factory setup`, `status`, `logs`, a waiting background runner and a question
+  `factory runner setup`, `status`, `logs`, a waiting background runner and a question
   notification. Still to do: signing, and updates that apply and roll back
   themselves
 - C9 Prebuilt guest image: the release pipeline builds it once for ARM and Intel,
   runs `make integration` on it, and publishes it by digest. Laptops download it
-  during setup, before `factory login`, and in the background when an update
+  during setup, before `factory runner login`, and in the background when an update
   changes it; the runner checks the digest before switching. Needed before the
   rollout to all eight (E2). Open: where the image is stored, and how runners
-  sign in to it. Until then each laptop runs `factory image build` once.
+  sign in to it. Until then each laptop runs `factory runner image build` once.
 - C10 Build and release: CI is Linux only. A developer publishes a build of `main`
   from a Mac (`make release`), and one of those is made stable by hand
   (`promote.yml`). Homebrew has a package for each, `factory-runner-latest` and

@@ -6,7 +6,7 @@ the runner and microVM from the V1 spec. The control plane, Slack and Linear are
 not built yet, so you drive it from the terminal. The task breakdown is in
 [docs/tasks.md](docs/tasks.md).
 
-> **Status:** microVMs build and boot, and `factory verify` passes all 19 checks
+> **Status:** microVMs build and boot, and `factory runner verify` passes all 19 checks
 > on a 24 GB Apple silicon Mac. Sign-in, GitHub access with your token and a real
 > task are not tested yet.
 
@@ -29,8 +29,9 @@ covers the background runner):
 
 ```sh
 brew tap foobatman/mindstack-factory https://github.com/foobatman/mindstack-factory-homebrew-tap
+brew trust foobatman/mindstack-factory
 brew install foobatman/mindstack-factory/factory-runner
-factory setup
+factory runner setup
 brew services start factory-runner
 ```
 
@@ -54,15 +55,15 @@ browser. To build from source instead, run `make build`.
 
 ## Set up
 
-`./factory setup` does all of this, skipping what is already done. Step by step:
+`./factory runner setup` does all of this, skipping what is already done. Step by step:
 
 ```sh
-./factory image build          # about 4 minutes on a MacBook Air
-./factory login                # open the address it prints, paste the code, then paste the token
-./factory repo add you/repo
-./factory github-token         # needed for private repos and pull requests
-./factory verify -repo you/repo
-./factory doctor
+./factory runner image build          # about 4 minutes on a MacBook Air
+./factory runner login                # open the address it prints, paste the code, then paste the token
+./factory runner repo add you/repo
+./factory runner github-token         # needed for private repos and pull requests
+./factory runner verify -repo you/repo
+./factory runner doctor
 ```
 
 For the GitHub token, create a
@@ -71,17 +72,17 @@ limited to the repo, with Contents and Pull requests set to read and write.
 
 ## Run a task
 
-Keep the runner up with `./factory run` in its own terminal, or in the background
+Keep the runner up with `./factory runner run` in its own terminal, or in the background
 with Homebrew. Then:
 
 ```sh
-./factory task start -profile node you/repo "Fix the date bug on the invoice page"
-./factory task watch t-1a2b3c
-./factory task answer t-1a2b3c              # when Claude asks something
-./factory task send t-1a2b3c "Also add a test"
-./factory task stop t-1a2b3c
-./factory status
-./factory logs -f
+./factory runner task start -profile node you/repo "Fix the date bug on the invoice page"
+./factory runner task watch t-1a2b3c
+./factory runner task answer t-1a2b3c              # when Claude asks something
+./factory runner task send t-1a2b3c "Also add a test"
+./factory runner task stop t-1a2b3c
+./factory runner status
+./factory runner logs -f
 ```
 
 Everything is kept in `~/.mindstack-factory`. Each task's conversation and events
@@ -117,5 +118,5 @@ to GitHub.
 ## If your Claude sign-in may have leaked
 
 Stop the runner, choose "Log out of all devices" in your Claude settings, run
-`factory logout`, delete the task volumes with `factory task delete`, and sign in
+`factory runner logout`, delete the task volumes with `factory runner task delete`, and sign in
 again.

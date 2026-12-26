@@ -1,0 +1,44 @@
+#!/bin/sh
+# factory <part> <command> runs the program factory-<part>, the way git runs its
+# subcommands. Each part ("runner", later "control-plane") comes from its own
+# package and repository; this script knows none of them by name.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+
+# The folders to look in, one per line: this script's own, then PATH.
+folders() {
+  echo "$here"
+  echo "$PATH" | tr ':' '\n'
+}
+
+list() {
+  echo "usage: factory <part> <command>"
+  echo
+  echo "Installed parts:"
+  folders | while IFS= read -r dir; do
+    for file in "$dir"/factory-*; do
+      if [ -f "$file" ] && [ -x "$file" ]; then echo "  factory ${file##*/factory-}"; fi
+    done
+  done | sort -u
+}
+
+part=${1:-help}
+case $part in
+  help | -h | --help) list; exit 0 ;;
+  # A part is a plain name, never a path or a flag.
+  -* | *[!a-z0-9-]*) echo "factory: bad part name" >&2; list >&2; exit 2 ;;
+esac
+shift
+
+program=$(folders | while IFS= read -r dir; do
+  if [ -f "$dir/factory-$part" ] && [ -x "$dir/factory-$part" ]; then
+    echo "$dir/factory-$part"
+    break
+  fi
+done)
+if [ -z "$program" ]; then
+  echo "factory: \"$part\" is not installed" >&2
+  list >&2
+  exit 127
+fi
+exec "$program" "$@"
