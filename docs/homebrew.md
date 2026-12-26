@@ -3,10 +3,10 @@
 ## For a developer
 
 ```sh
-brew install foobatman/tap/factory      # or factory-rc, the newest release candidate
-factory setup                           # image, sign-in, repos, GitHub token, checks
-brew services start factory             # setup offers to do this
-factory status                          # running? what is missing? which tasks?
+brew install foobatman/tap/factory-runner   # installs the command `factory`
+factory setup                               # image, sign-in, repos, GitHub token, checks
+brew services start factory-runner          # setup offers to do this
+factory status                              # running? what is missing? which tasks?
 factory logs -f
 ```
 
@@ -20,21 +20,22 @@ from login, never as root.
 - **Stop, restart, log out:** the runner shuts its microVMs down cleanly and puts
   an interrupted turn back in the queue. The formula gives it 90 seconds.
 - **Upgrade:** `brew upgrade` leaves the running runner alone. Apply the new
-  version with `brew services restart factory`; `factory status` says when this
+  version with `brew services restart factory-runner`; `factory status` says when this
   is needed. A turn that is running then starts again afterwards.
-- **Remove:** `brew services stop factory && brew uninstall factory`.
+- **Remove:** `brew services stop factory-runner && brew uninstall factory-runner`.
   `~/.mindstack-factory` holds your sign-in, image and tasks; delete it yourself.
 
 The log is `~/.mindstack-factory/logs/runner.log`, moved to `runner.log.1` at
-10 MB. Crashes also reach `$(brew --prefix)/var/log/factory.log`.
+10 MB. Crashes also reach `$(brew --prefix)/var/log/factory-runner.log`.
 
 ## For a maintainer
 
 `packaging/homebrew/formula.sh` writes a formula from a release's tag and
-`SHA256SUMS`; `publish.sh` commits it to the tap. `build.yml` updates
-`factory-rc` on every push to `main`; `release.yml`, started by hand, publishes
-`v<VERSION>` and updates `factory`. Raise `VERSION` after a release, or later
-release candidates sort before it.
+`SHA256SUMS`; `publish.sh` commits it to the tap. There is one
+package, `factory-runner`, and it always points at the last release published:
+`build.yml` updates it on every push to `main` with a release candidate, and
+`release.yml`, started by hand, with `v<VERSION>`. Raise `VERSION` right after a
+release, or later release candidates sort before it.
 
 Until these three things exist, releases are published and the tap step is
 skipped:

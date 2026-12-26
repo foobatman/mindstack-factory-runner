@@ -28,9 +28,9 @@ Once the tap is published (see [docs/homebrew.md](docs/homebrew.md), which also
 covers the background runner):
 
 ```sh
-brew install foobatman/tap/factory-rc
+brew install foobatman/tap/factory-runner
 factory setup
-brew services start factory-rc
+brew services start factory-runner
 ```
 
 ## Get the binary

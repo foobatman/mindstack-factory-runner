@@ -1,17 +1,10 @@
 #!/bin/sh
 # Prints the Homebrew formula for one release.
-#   formula.sh factory|factory-rc <tag> <SHA256SUMS> [download base URL]
+#   formula.sh <tag> <SHA256SUMS> [download base URL]
 set -eu
-name=$1 tag=$2 sums=$3
-base=${4:-https://github.com/foobatman/mindstack-factory-runner/releases/download/$tag}
+name=factory-runner tag=$1 sums=$2
+base=${3:-https://github.com/foobatman/mindstack-factory-runner/releases/download/$tag}
 
-case $name in
-  # Only the stable formula declares the conflict: naming "factory" before its
-  # first release would be an error. Homebrew checks it from either side.
-  factory) class=Factory conflict='conflicts_with "factory-rc", because: "both install the factory command"' ;;
-  factory-rc) class=FactoryRc conflict= ;;
-  *) echo "unknown formula $name" >&2; exit 1 ;;
-esac
 # The tag and checksum go into Ruby source, so accept only what they should be.
 echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$' || { echo "bad tag $tag" >&2; exit 1; }
 file=factory-$tag-darwin-arm64.tar.gz
@@ -19,7 +12,7 @@ sha=$(awk -v f="$file" '$2 == f { print $1 }' "$sums")
 echo "$sha" | grep -Eq '^[0-9a-f]{64}$' || { echo "no checksum for $file in $sums" >&2; exit 1; }
 
 cat <<RUBY
-class $class < Formula
+class FactoryRunner < Formula
   desc "Runs Claude Code tasks in disposable microVMs on your Mac"
   homepage "https://github.com/foobatman/mindstack-factory-runner"
   url "$base/$file"
@@ -29,8 +22,6 @@ class $class < Formula
 
   depends_on arch: :arm64
   depends_on :macos
-
-  $conflict
 
   def install
     bin.install "factory"

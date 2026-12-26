@@ -1,6 +1,6 @@
 name: release
-# Started by hand. Publishes v<VERSION> from main and points the "factory"
-# Homebrew formula at it.
+# Started by hand. Publishes v<VERSION> from main and points the
+# "factory-runner" Homebrew formula at it.
 on:
   workflow_dispatch:
 
@@ -50,6 +50,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Update the Homebrew tap
-        run: packaging/homebrew/publish.sh factory "v$(cat VERSION)" dist/SHA256SUMS
+        run: packaging/homebrew/publish.sh "v$(cat VERSION)" dist/SHA256SUMS
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

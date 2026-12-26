@@ -70,7 +70,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.binary.outputs.version }}
       - name: Update the Homebrew tap
-        run: packaging/homebrew/publish.sh factory-rc "$VERSION" dist/SHA256SUMS
+        run: packaging/homebrew/publish.sh "$VERSION" dist/SHA256SUMS
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           VERSION: ${{ needs.binary.outputs.version }}

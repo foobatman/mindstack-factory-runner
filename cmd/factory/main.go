@@ -47,7 +47,8 @@ Set up, once:
 
 Run:
   factory run                      the runner; leave it open in its own terminal
-  brew services start factory      or keep it in the background (Homebrew install)
+  brew services start factory-runner
+                                   or keep it in the background (Homebrew install)
   factory status                   whether it is running, and its tasks
   factory logs [-f]                what it has been doing
 

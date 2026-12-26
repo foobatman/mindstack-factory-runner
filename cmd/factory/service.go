@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -238,25 +237,23 @@ func setupSteps(ctx context.Context, dir config.Dir) (running bool, err error) {
 	return running, verify(ctx, dir, []string{"-repo", cfg.Repos[0]})
 }
 
-var cellarRe = regexp.MustCompile(`/Cellar/(factory(?:-[a-z]+)?)/`)
+// formula is the name of the Homebrew package.
+const formula = "factory-runner"
 
-// formula is the Homebrew formula this binary was installed by, or "".
-func formula(executable string) string {
-	if m := cellarRe.FindStringSubmatch(executable); m != nil {
-		return m[1]
-	}
-	return ""
+// fromHomebrew reports whether this binary was installed by Homebrew.
+func fromHomebrew(executable string) bool {
+	return strings.Contains(executable, "/Cellar/"+formula+"/")
 }
 
 // offerStart starts the background service of a Homebrew install if wanted.
 func offerStart(ctx context.Context) error {
-	name := ""
+	brewed := false
 	if exe, err := os.Executable(); err == nil {
 		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-			name = formula(resolved)
+			brewed = fromHomebrew(resolved)
 		}
 	}
-	if name == "" {
+	if !brewed {
 		fmt.Println("Start the runner with: factory run")
 		return nil
 	}
@@ -266,10 +263,10 @@ func offerStart(ctx context.Context) error {
 		return err
 	}
 	if s = strings.ToLower(strings.TrimSpace(s)); s != "" && s != "y" && s != "yes" {
-		fmt.Println("Later: brew services start", name)
+		fmt.Println("Later: brew services start", formula)
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, "brew", "services", "start", name)
+	cmd := exec.CommandContext(ctx, "brew", "services", "start", formula)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
 }

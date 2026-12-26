@@ -94,10 +94,10 @@ GitHub Actions:
 - `build.yml`, on every branch push: `make test` and `make dist` on an Apple
   silicon Mac; the binary is kept with the run for 14 days. On `main` it also
   runs `test.yml` and then publishes a release candidate, `v<VERSION>-rc.<run>`.
-  The number comes from the `VERSION` file. It also updates the `factory-rc`
+  The number comes from the `VERSION` file. It also updates the `factory-runner`
   Homebrew formula.
 - `release.yml`, started by hand on `main`: publishes `v<VERSION>` and updates
-  the `factory` formula. See [docs/homebrew.md](docs/homebrew.md).
+  the same formula. See [docs/homebrew.md](docs/homebrew.md).
 
 ## 4. Layout
 
