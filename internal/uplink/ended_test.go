@@ -2,12 +2,15 @@ package uplink
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
@@ -164,5 +167,111 @@ func TestDuplicateAlertsOnce(t *testing.T) {
 	}
 	if got := described(t, dir, true, time.Now()); !strings.Contains(got, DuplicateProblem) {
 		t.Errorf("%q", got)
+	}
+}
+
+// If the identity cannot be deleted, the link must neither ask nor alert in a loop.
+func TestRevocationWhenTheIdentityStays(t *testing.T) {
+	s, dir, _ := enrolled(t)
+	var mu sync.Mutex
+	tries, stuck, calls := 0, true, 0
+	s.hook = func(w http.ResponseWriter, _ string, _ []byte) bool {
+		calls++
+		refuse(w, protocol.CodeRevoked)
+		return true
+	}
+	told, out := &alerts{}, &logs{}
+	o := quick(dir, &tasks{}, out)
+	o.Alert = told.add
+	o.forget = func(d config.Dir) error {
+		mu.Lock()
+		defer mu.Unlock()
+		tries++
+		if stuck {
+			return errors.New("read-only folder")
+		}
+		return forget(d)
+	}
+	linked(t, o)
+	eventually(t, "the owner is told", func() bool { return told.String() != "" })
+	time.Sleep(200 * time.Millisecond)
+	mu.Lock()
+	n := tries
+	stuck = false
+	mu.Unlock()
+	if limit := int(200*time.Millisecond/(10*o.poll)) + 3; n < 3 || n > limit {
+		t.Errorf("%d tries, want 3 to %d", n, limit)
+	}
+	if got := described(t, dir, true, time.Now()); !strings.Contains(got, "disconnected this Mac") {
+		t.Errorf("%q", got)
+	}
+	eventually(t, "the identity is removed in the end", func() bool { id, err := Load(dir); return id == nil && err == nil })
+	if told.String() != "revoked" {
+		t.Errorf("told %q", told)
+	}
+	if n := strings.Count(out.String(), "read-only folder"); n != 1 {
+		t.Errorf("logged %d times", n)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if calls > 3 { // the sync, and perhaps an event
+		t.Errorf("asked %d times", calls)
+	}
+}
+
+// blockStatus makes writing the status file fail until it is undone.
+func blockStatus(t *testing.T, dir config.Dir) (undo func()) {
+	t.Helper()
+	os.Remove(statusPath(dir))
+	if err := os.MkdirAll(statusPath(dir)+"/x", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.RemoveAll(statusPath(dir)); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+const notRecorded = "recording that the control plane disconnected this Mac"
+
+func TestDisconnectionIsRecordedAfterARetry(t *testing.T) {
+	s, dir, _ := enrolled(t)
+	undo := blockStatus(t, dir)
+	out := &logs{}
+	o := quick(dir, &tasks{}, out)
+	o.backoff = 50 * time.Millisecond
+	s.revoked = true
+	linked(t, o)
+	eventually(t, "the failure is logged", func() bool { return strings.Contains(out.String(), notRecorded) })
+	if id, _ := Load(dir); id == nil {
+		t.Error("forgotten before it was recorded")
+	}
+	undo()
+	eventually(t, "the identity is removed", func() bool { id, err := Load(dir); return id == nil && err == nil })
+	if got := described(t, dir, true, time.Now()); !strings.Contains(got, "disconnected this Mac") {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestIdentityIsRemovedAlthoughNothingCanBeRecorded(t *testing.T) {
+	s, dir, _ := enrolled(t)
+	blockStatus(t, dir)
+	told, out := &alerts{}, &logs{}
+	o := quick(dir, &tasks{}, out)
+	o.Alert = told.add
+	o.statusEvery = time.Nanosecond
+	linked(t, o)
+	// The first failed write is logged; that must not hide this one.
+	eventually(t, "an earlier failure is logged", func() bool { return strings.Contains(out.String(), "the status command") })
+	s.mu.Lock()
+	s.revoked = true
+	s.mu.Unlock()
+	eventually(t, "the owner is told", func() bool { return told.String() == "revoked" })
+	if id, err := Load(dir); id != nil || err != nil {
+		t.Errorf("still enrolled: %v %v", id, err)
+	}
+	if !strings.Contains(out.String(), notRecorded) {
+		t.Errorf("not logged: %s", out)
 	}
 }

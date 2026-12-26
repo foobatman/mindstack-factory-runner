@@ -112,7 +112,7 @@ Mac's Claude sign-in and GitHub token. It receives progress, questions and resul
 func unenroll(ctx context.Context, dir config.Dir, yes bool, c console) error {
 	id, loadErr := uplink.Load(dir)
 	if id == nil && loadErr == nil {
-		if len(uplink.Describe(dir, nil, false, time.Now())) > 0 {
+		if len(uplink.Describe(dir, nil, false, false, time.Now())) > 0 {
 			fmt.Fprintln(c.out, "The control plane has already disconnected this Mac. factory runner status no longer says so.")
 			return uplink.Remove(dir)
 		}
@@ -200,7 +200,7 @@ func connection(dir config.Dir, running bool, now time.Time) (string, error) {
 	if id != nil {
 		s = fmt.Sprintf("control plane: %s as %s (%s)\n", id.URL, plain(id.Owner), plain(id.RunnerID))
 	}
-	for _, line := range uplink.Describe(dir, id, running, now) {
+	for _, line := range uplink.Describe(dir, id, running, runnerVersion(dir) != version, now) {
 		s += "control plane: " + plain(line) + "\n"
 	}
 	return s, nil

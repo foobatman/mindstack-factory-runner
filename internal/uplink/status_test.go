@@ -21,7 +21,7 @@ func described(t *testing.T, dir config.Dir, running bool, now time.Time) string
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Join(Describe(dir, id, running, now), "\n")
+	return strings.Join(Describe(dir, id, running, false, now), "\n")
 }
 
 func writeStatus(t *testing.T, dir config.Dir, s Status) {
@@ -36,7 +36,10 @@ func TestDescribe(t *testing.T) {
 	now := time.Now()
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
 	since := ago(10 * time.Minute)
-	trouble := func(code, text string) *Trouble { return &Trouble{Code: code, Text: text, Since: since} }
+	trouble := func(kind troubleKind, text string) *Trouble { return &Trouble{Kind: kind, Text: text, Since: since} }
+	refused := func(code, text string) *Trouble {
+		return &Trouble{Kind: troubleRefused, Code: code, Text: text, Since: since}
+	}
 	for name, c := range map[string]struct {
 		status  Status
 		stopped bool
@@ -47,6 +50,23 @@ func TestDescribe(t *testing.T) {
 			want: []string{"connected (last contact 12 seconds ago)"}},
 		"stale": {status: Status{RunnerID: "r1", Connected: true, LastContact: ago(5 * time.Minute)},
 			want: []string{"no contact", "5 minutes", "90 seconds"}, not: "connected ("},
+		"commands refused": {status: Status{RunnerID: "r1", LastContact: ago(20 * time.Second), Trouble: trouble(troubleNotCurrent, "x")},
+			want: []string{"connected, but since " + clockTime(since, now), "look out of date"}, not: "5 minutes"},
+		"commands refused, 3 minutes off": {status: Status{RunnerID: "r1", LastContact: ago(20 * time.Second), Trouble: trouble(troubleNotCurrent, "x"),
+			Clock: &Clock{Ahead: -200, At: now}},
+			want: []string{"clock is 3 minutes behind", "new work has stopped because of the clock"}, not: "5 minutes"},
+		"commands refused, stale": {status: Status{RunnerID: "r1", LastContact: ago(6 * time.Minute), Trouble: trouble(troubleNotCurrent, "x")},
+			want: []string{"no contact for 6 minutes", "90 seconds"}, not: "connected"},
+		"commands refused, no contact": {status: Status{RunnerID: "r1", Trouble: trouble(troubleNotCurrent, "x")},
+			want: []string{"no contact yet"}, not: "connected"},
+		"commands refused, clock set back": {status: Status{RunnerID: "r1", LastContact: ago(-time.Hour), Trouble: trouble(troubleNotCurrent, "x")},
+			want: []string{"last contact unknown, because this Mac's clock was changed"}, not: "connected"},
+		"not running, clock set back": {status: Status{RunnerID: "r1", LastContact: ago(-time.Hour)}, stopped: true,
+			want: []string{"not checked", "last contact unknown, because this Mac's clock was changed"}, not: "ago"},
+		"unreachable, clock set back": {status: Status{RunnerID: "r1", LastContact: ago(-time.Hour), Trouble: trouble("", "no network")},
+			want: []string{"cannot reach it", "last contact unknown, because this Mac's clock was changed"}, not: "ago"},
+		"disconnected, settings not removed": {status: Status{RunnerID: "r1", LastContact: ago(time.Second), Disconnected: &Disconnected{URL: "https://x.example", At: now}},
+			want: []string{"https://x.example disconnected this Mac"}, not: "connecting"},
 		"from the future": {status: Status{RunnerID: "r1", Connected: true, LastContact: ago(-time.Hour)}, not: "connected ("},
 		"not running": {status: Status{RunnerID: "r1", Connected: true, LastContact: ago(3 * time.Second)}, stopped: true,
 			want: []string{"not checked", "runner is not running", "last contact 3 seconds ago", "factory runner start"}, not: "connected ("},
@@ -54,13 +74,13 @@ func TestDescribe(t *testing.T) {
 			want: []string{"not checked", "last contact 3 hours ago"}, not: "cannot"},
 		"unreachable": {status: Status{RunnerID: "r1", LastContact: ago(11 * time.Minute), Trouble: trouble("", "connection refused")},
 			want: []string{"cannot reach it since " + clockTime(since, now), "connection refused", "pause after 90 seconds", "go on"}, not: "connected"},
-		"unknown runner": {status: Status{RunnerID: "r1", Trouble: trouble("unknown_runner", "x")},
-			want: []string{"refused", "does not know this Mac", "factory runner unenroll", "enroll"}, not: "cannot reach"},
-		"bad signature": {status: Status{RunnerID: "r1", Trouble: trouble("bad_signature", "x")}, want: []string{"refused", "factory runner unenroll"}},
-		"internal":      {status: Status{RunnerID: "r1", Trouble: trouble("internal", "x")}, want: []string{"refused", "operator"}},
-		"later code": {status: Status{RunnerID: "r1", Trouble: trouble("new_code", "because\x1b[2J\nrunner: fine")},
+		"unknown runner": {status: Status{RunnerID: "r1", Trouble: refused("unknown_runner", "x")},
+			want: []string{"refused", "does not know this Mac", "factory runner unenroll", "enroll", "unenrolling stops them"}, not: "go on"},
+		"bad signature": {status: Status{RunnerID: "r1", Trouble: refused("bad_signature", "x")}, want: []string{"refused", "factory runner unenroll", "unenrolling stops them"}, not: "go on"},
+		"internal":      {status: Status{RunnerID: "r1", Trouble: refused("internal", "x")}, want: []string{"refused", "operator"}},
+		"later code": {status: Status{RunnerID: "r1", Trouble: refused("new_code", "because\x1b[2J\nrunner: fine")},
 			want: []string{"refused", "because [2J runner: fine", "new_code"}},
-		"on this Mac":     {status: Status{RunnerID: "r1", Trouble: trouble(codeLocal, "disk full")}, want: []string{"disk full"}, not: "cannot reach"},
+		"on this Mac":     {status: Status{RunnerID: "r1", Trouble: trouble(troubleLocal, "disk full")}, want: []string{"disk full"}, not: "cannot reach"},
 		"nothing yet":     {status: Status{RunnerID: "r1"}, want: []string{"no contact yet"}, not: "connected ("},
 		"another runner":  {status: Status{RunnerID: "r0", Connected: true, LastContact: now}, want: []string{"no contact yet"}, not: "connected ("},
 		"not up any more": {status: Status{RunnerID: "r1", LastContact: ago(time.Second)}, want: []string{"last contact 1 second ago"}, not: "connected ("},
@@ -220,5 +240,38 @@ func TestReasonsAreShort(t *testing.T) {
 		if got := reason(err); !strings.Contains(got, want) || strings.Contains(got, "http:") {
 			t.Errorf("%v: %q", err, got)
 		}
+	}
+}
+
+// The words this program uses for its own trouble mean nothing from a server.
+func TestServerCannotPoseAsLocalTrouble(t *testing.T) {
+	for _, code := range []protocol.ErrorCode{"not_current", "local", "unreachable", "refused"} {
+		s, dir, _ := enrolled(t)
+		s.hook = func(w http.ResponseWriter, _ string, _ []byte) bool { refuse(w, code); return true }
+		linked(t, quick(dir, &tasks{}, &logs{}))
+		eventually(t, "a refusal", func() bool { return readStatus(dir).Trouble != nil })
+		if got := described(t, dir, true, time.Now()); !strings.HasPrefix(got, "refused since") || !strings.Contains(got, "("+string(code)+")") {
+			t.Errorf("%s: %q", code, got)
+		}
+	}
+}
+
+// A runner from before the status file cannot say how it is doing.
+func TestOutdatedRunnerWithoutAStatusFile(t *testing.T) {
+	_, dir, _ := enrolled(t)
+	id, _ := Load(dir)
+	now := time.Now()
+	line := func(running, outdated bool) string {
+		return strings.Join(Describe(dir, id, running, outdated, now), "\n")
+	}
+	if got := line(true, true); got != "not known: restart the runner" {
+		t.Errorf("%q", got)
+	}
+	if got := line(true, false); !strings.Contains(got, "no contact yet") {
+		t.Errorf("same version: %q", got)
+	}
+	writeStatus(t, dir, Status{RunnerID: "r1", Connected: true, LastContact: now})
+	if got := line(true, true); !strings.HasPrefix(got, "connected (") {
+		t.Errorf("with a file: %q", got)
 	}
 }

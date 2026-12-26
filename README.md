@@ -137,9 +137,10 @@ with `factory runner task start` stay on your Mac.
   belong to the same person: the old one is disconnected and its tasks from the
   control plane stop.
 - **The clock.** Keep it set automatically (System Settings > General > Date &
-  Time): the control plane refuses requests from a Mac whose clock is more than 5
-  minutes off, and the runner will not apply a command that looks expired.
-  `factory runner status` shows a difference of 30 seconds or more.
+  Time). New work stops when it is about 3 minutes off in either direction, because
+  commands then look out of date. At 5 minutes the control plane refuses every
+  request, so all its work stops. `factory runner status` shows a difference of 30
+  seconds or more.
 
 ## What the microVM can reach
 

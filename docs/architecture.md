@@ -74,13 +74,19 @@ decoded strictly, everything else leniently.
   changes in a way people would notice, and otherwise at most every 30 seconds.
   Nothing is decided by it, and a missing or damaged one is ignored. A starting
   runner clears what an earlier one saw. "Connected" needs a running runner, a
-  sync that succeeded and a contact in the last 90 seconds.
+  sync that succeeded and a contact in the last 90 seconds. The runner's own kinds
+  of trouble are kept apart from the control plane's error codes, so no code can
+  pass for one. If an older runner is up and there is no file, `status` says that
+  the state is not known.
 - **Clock.** The runner compares the time it receives a reply, refusals included,
   with the reply's `Date` header. The round trip is not halved out: a held call is
   answered long after it was sent, and `Date` is the time of the answer. A call
   during which the Mac slept or its clock was set is not used. This is only shown
-  (from 30 seconds) and logged once per change; `protocol.MaxClockSkew` is what the
-  control plane enforces.
+  (from 30 seconds) and logged once per change; `protocol.MaxClockSkew` (5
+  minutes) is what the control plane enforces on requests. Commands stop sooner,
+  at about 3 minutes either way: the control plane gives them 3 minutes to live,
+  and the verifier refuses more than 6. The text uses a constant for that
+  (`newWorkStops`), since the protocol does not carry it.
 - A command from the control plane cannot touch a task started on this Mac, and
   such tasks are never reported to it.
 - A revoked runner stops the control plane's tasks and forgets it. So does
@@ -91,6 +97,10 @@ decoded strictly, everything else leniently.
   as when another runner takes over. `unenroll` leaves a short-lived note first
   (`config/control-plane-unenrolling.json`), so a runner that hears of the
   revocation before it does not report it as news.
+  The status file is written before the identity is removed. If that fails, it is
+  logged and tried 4 times, a second apart, and then the identity is removed all
+  the same. If the identity cannot be removed, the runner does not connect with it
+  again; it alerts once and tries to remove it every 20 seconds.
 
 The control plane gets the text in events: Claude's progress lines, questions
 and results. Conversations and traces stay on the Mac.

@@ -65,7 +65,7 @@ func TestClockIsShownAndLoggedOnce(t *testing.T) {
 	shows := func(want string) func() bool {
 		return func() bool { return strings.Contains(described(t, dir, true, time.Now()), want) }
 	}
-	eventually(t, "it is shown", shows("this Mac's clock is 4 minutes ahead of the control plane; work stops at 5 minutes; "+
+	eventually(t, "it is shown", shows("this Mac's clock is 4 minutes ahead of the control plane; new work has stopped because of the clock, and all work stops at 5 minutes; "+
 		"set the clock automatically in System Settings > General > Date & Time"))
 	if !shows("connected (")() {
 		t.Error("not shown as connected")
@@ -96,6 +96,13 @@ func TestSmallClockDifferenceIsNotShown(t *testing.T) {
 	}
 	if got := line(30, now, true); !strings.Contains(got, "clock is 30 seconds ahead") {
 		t.Error(got)
+	}
+	const early = "new work stops at about 3 minutes, and all work at 5 minutes"
+	const late = "new work has stopped because of the clock"
+	for ahead, want := range map[int]string{60: early, 179: early, -179: early, 180: late, -180: late, 290: late} {
+		if got := line(ahead, now, true); !strings.Contains(got, want) {
+			t.Errorf("%d: no %q in %q", ahead, want, got)
+		}
 	}
 	if got := line(-45, now, true); !strings.Contains(got, "clock is 45 seconds behind") {
 		t.Error(got)
@@ -148,6 +155,7 @@ func TestCommandsThatLookExpiredBlameTheClock(t *testing.T) {
 	linked(t, quick(dir, &tasks{}, &logs{}))
 	eventually(t, "it is explained", func() bool {
 		got := described(t, dir, true, time.Now())
-		return strings.Contains(got, "look out of date") && strings.Contains(got, "clock is 3 minutes ahead") && !strings.Contains(got, "work stops at")
+		return strings.Contains(got, "look out of date") && strings.Contains(got, "clock is 3 minutes ahead") &&
+			strings.Contains(got, "new work has stopped because of the clock") && !strings.Contains(got, "5 minutes")
 	})
 }

@@ -274,16 +274,22 @@ func offerStart(ctx context.Context) error {
 	return cmd.Run()
 }
 
+// runnerVersion is the version of the runner that started last, or empty if it
+// did not record one.
+func runnerVersion(dir config.Dir) string {
+	b, _ := os.ReadFile(dir.Path("logs", "runner.version"))
+	return strings.TrimSpace(string(b))
+}
+
 // status says whether the runner is up, what is missing and what it is doing.
 func status(ctx context.Context, dir config.Dir) error {
-	switch running, _ := os.ReadFile(dir.Path("logs", "runner.version")); {
+	switch running := runnerVersion(dir); {
 	case !runnerRunning(dir):
 		fmt.Println("runner: not running")
-	case len(running) == 0: // a runner from before it recorded its version
+	case running == "": // a runner from before it recorded its version
 		fmt.Println("runner: running an older version: restart it")
-	case strings.TrimSpace(string(running)) != version:
-		fmt.Printf("runner: running an older or different version (%s, installed %s): restart it\n",
-			strings.TrimSpace(string(running)), version)
+	case running != version:
+		fmt.Printf("runner: running an older or different version (%s, installed %s): restart it\n", running, version)
 	default:
 		fmt.Println("runner: running", version)
 	}

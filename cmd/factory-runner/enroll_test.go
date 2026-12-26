@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -357,5 +358,21 @@ func TestAlertsHaveFixedText(t *testing.T) {
 	}
 	if alertText(uplink.AlertRevoked) == alertText(uplink.AlertDuplicate) || alertText("other") != "" {
 		t.Error("alerts are not told apart")
+	}
+}
+
+func TestStatusOfAnOutdatedRunner(t *testing.T) {
+	dir, cp := freshMac(t)
+	connect(t, dir, cp)
+	path := dir.Path("logs", "runner.version")
+	for running, want := range map[string]string{"": "not known: restart the runner", "0.0.1\n": "not known: restart the runner", version + "\n": "no contact yet"} {
+		if err := os.WriteFile(path, []byte(running), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := connection(dir, true, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		has(t, got, want)
 	}
 }

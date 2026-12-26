@@ -49,6 +49,7 @@ type Options struct {
 	minLease time.Duration // shortest lease the server can ask for
 	// statusEvery is how often the status file is written if nothing changes.
 	statusEvery time.Duration
+	forget      func(config.Dir) error // removes the identity
 }
 
 // state is what must survive a restart: the last command applied, so it cannot
@@ -114,11 +115,14 @@ func Run(ctx context.Context, o Options) {
 	if o.statusEvery == 0 {
 		o.statusEvery = defaultStatusEvery
 	}
+	if o.forget == nil {
+		o.forget = forget
+	}
 	Starting(o.Dir)
 	b := make([]byte, 16)
 	rand.Read(b)
 	instance := hex.EncodeToString(b)
-	superseded, copied := "", "" // the runner ids this was found of
+	superseded, copied, revoked := "", "", "" // the runner ids this was found of
 	for ctx.Err() == nil {
 		id, err := Load(o.Dir)
 		if err != nil {
@@ -150,16 +154,27 @@ func Run(ctx context.Context, o Options) {
 			sleep(ctx, 10*o.poll)
 			continue
 		}
+		if revoked == id.RunnerID {
+			// Its identity could not be removed, which was logged and told.
+			if o.forget(o.Dir) == nil {
+				o.Log.Info("removed the control plane settings")
+			}
+			sleep(ctx, 10*o.poll)
+			continue
+		}
 		l, err := newLink(o, id, instance)
 		if err != nil {
 			o.Log.Warn("control plane settings", "error", err)
-			newRecorder(o, id.RunnerID).trouble(codeLocal, err.Error())
+			newRecorder(o, id.RunnerID).trouble(troubleLocal, "", err.Error())
 			sleep(ctx, 10*o.poll)
 			continue
 		}
 		o.Log.Info("connecting to the control plane", "url", id.URL, "runner", id.RunnerID)
-		if errors.Is(l.run(ctx), errDuplicate) {
+		switch err := l.run(ctx); {
+		case errors.Is(err, errDuplicate):
 			superseded = id.RunnerID
+		case errors.Is(err, errRevoked):
+			revoked = id.RunnerID
 		}
 	}
 }
@@ -228,7 +243,8 @@ func (l *link) current() bool {
 }
 
 // run syncs and sends events until the identity changes, another runner takes
-// over (errDuplicate) or ctx ends.
+// over (errDuplicate) or ctx ends. It returns errRevoked if the control plane
+// ended the enrollment but the identity could not be removed.
 func (l *link) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -272,15 +288,22 @@ func (l *link) run(ctx context.Context) error {
 				return nil
 			}
 			if !asked {
-				l.record.disconnected(l.id.URL)
+				l.recordDisconnected(ctx)
+				// That may have taken a while. If the runner is stopping, the
+				// identity stays, so that the next one hears of this again.
+				if ctx.Err() != nil || !l.current() {
+					return nil
+				}
 			}
-			if err := forget(l.Dir); err != nil {
-				l.Log.Error("removing the control plane settings", "error", err)
+			err := l.forget(l.Dir)
+			if err != nil {
+				l.Log.Error("removing the control plane settings; the runner keeps trying", "error", err)
+				err = errRevoked
 			}
 			if !asked {
 				l.alert(AlertRevoked)
 			}
-			return nil
+			return err
 		default:
 			if err.Error() != last {
 				last = err.Error()
@@ -298,6 +321,29 @@ func (l *link) run(ctx context.Context) error {
 	return nil
 }
 
+// recordTries is how often a disconnection is written down before the identity,
+// the only other trace of the enrollment, is removed all the same.
+const recordTries = 4
+
+// recordDisconnected saves for "status" that the control plane ended the
+// enrollment.
+func (l *link) recordDisconnected(ctx context.Context) {
+	for try := 1; ; try++ {
+		err := l.record.disconnected(l.id.URL)
+		if err == nil {
+			return
+		}
+		l.Log.Error("recording that the control plane disconnected this Mac", "error", err, "try", try, "of", recordTries)
+		if try == recordTries {
+			return
+		}
+		sleep(ctx, l.backoff)
+		if ctx.Err() != nil || !l.current() {
+			return
+		}
+	}
+}
+
 func (l *link) alert(a Alert) {
 	if l.Alert != nil {
 		l.Alert(a)
@@ -309,13 +355,13 @@ func (l *link) recordTrouble(err error) {
 	var answer *statusError
 	switch {
 	case errors.As(err, &answer) && answer.refused != nil:
-		l.record.trouble(string(answer.refused.Code), answer.refused.Message)
+		l.record.trouble(troubleRefused, string(answer.refused.Code), answer.refused.Message)
 	case errors.Is(err, protocol.ErrNotCurrent):
-		l.record.trouble(codeNotCurrent, err.Error())
+		l.record.trouble(troubleNotCurrent, "", err.Error())
 	case errors.As(err, &local):
-		l.record.trouble(codeLocal, err.Error())
+		l.record.trouble(troubleLocal, "", err.Error())
 	default:
-		l.record.trouble("", reason(err))
+		l.record.trouble(troubleUnreachable, "", reason(err))
 	}
 }
 
