@@ -3,12 +3,16 @@
 ## For a developer
 
 ```sh
+brew tap foobatman/tap https://github.com/foobatman/mindstack-factory-homebrew-tap
 brew install foobatman/tap/factory-runner   # installs the command `factory`
 factory setup                               # image, sign-in, repos, GitHub token, checks
 brew services start factory-runner          # setup offers to do this
 factory status                              # running? what is missing? which tasks?
 factory logs -f
 ```
+
+The first command gives the address because Homebrew finds a tap by itself only
+when its repository name starts with `homebrew-`.
 
 `factory-runner` is the stable release. To test every build of `main`, install
 `factory-runner-latest` instead and use that name in the commands below. Both
@@ -58,10 +62,10 @@ packages on GitHub's Mac in every build.
 Until these three things exist, releases are published and the tap step is
 skipped:
 
-1. A public repository `foobatman/homebrew-tap` with at least one commit.
+1. A public repository `foobatman/mindstack-factory-homebrew-tap` with at least one commit.
 2. A GitHub environment `release` in this repository, limited to the `main`
    branch.
 3. In that environment, a secret `HOMEBREW_TAP_TOKEN`: a fine-grained token
-   limited to `homebrew-tap`, with Contents set to read and write.
+   limited to `mindstack-factory-homebrew-tap`, with Contents set to read and write.
 
 The release files must stay public, or `brew` cannot download them.

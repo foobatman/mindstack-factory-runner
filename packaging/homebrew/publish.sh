@@ -3,7 +3,7 @@
 # tap or the token that can write to it is missing.
 #   TAP_TOKEN=... publish.sh factory-runner|factory-runner-latest <tag> <SHA256SUMS>
 set -eu
-tap=${TAP_REPO:-foobatman/homebrew-tap}
+tap=${TAP_REPO:-foobatman/mindstack-factory-homebrew-tap}
 here=$(cd "$(dirname "$0")" && pwd)
 
 if [ -z "${TAP_TOKEN:-}" ]; then

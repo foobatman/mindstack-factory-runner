@@ -12,13 +12,17 @@ if brew list --formula | grep -q '^factory-runner'; then
   echo "factory-runner is installed here; not touching it" >&2
   exit 1
 fi
-brew tap-new --no-git "$tap"
-trap 'brew uninstall --force factory-runner factory-runner-latest >/dev/null 2>&1; brew untap "$tap"' EXIT
-formulas=$(brew --repository "$tap")/Formula
-mkdir -p "$formulas"
+work=$(mktemp -d)
+trap 'brew uninstall --force factory-runner factory-runner-latest >/dev/null 2>&1; brew untap "$tap"; rm -rf "$work"' EXIT
+mkdir "$work/Formula"
 for name in factory-runner factory-runner-latest; do
-  "$here/formula.sh" "$name" "$1" "$dist/SHA256SUMS" "file://$dist" > "$formulas/$name.rb"
+  "$here/formula.sh" "$name" "$1" "$dist/SHA256SUMS" "file://$dist" > "$work/Formula/$name.rb"
 done
+git -C "$work" init -q
+git -C "$work" add Formula
+git -C "$work" -c user.name=check -c user.email=check@example.invalid commit -qm check
+# With an address, as people add the real tap.
+brew tap "$tap" "$work"
 
 for name in factory-runner factory-runner-latest; do
   brew install "$tap/$name"
