@@ -68,7 +68,7 @@ class $class < Formula
 
   # Runs as you, from login, never as root.
   service do
-    run [opt_bin/"factory-runner", "run", "--wait"]
+    run [opt_bin/"factory-runner", "start", "--wait"]
     keep_alive true
     # Time to shut microVMs down cleanly; killing them loses uncommitted work.
     stop_timeout 90

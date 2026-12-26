@@ -30,7 +30,7 @@ func TestFormula(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, want := range []string{"class " + class + " < Formula", `sha256 "` + sha + `"`, `version "1.2.34"`,
-			"releases/download/v1.2.34/factory-v1.2.34-darwin-arm64.tar.gz", `"run", "--wait"`, "stop_timeout 90",
+			"releases/download/v1.2.34/factory-v1.2.34-darwin-arm64.tar.gz", `"start", "--wait"`, "stop_timeout 90",
 			"services restart " + name + "\n", `bin.install "factory-runner"`, `#{bin}/factory-runner version`,
 			`depends_on "foobatman/mindstack-factory/factory"`,
 			`conflicts_with "foobatman/mindstack-factory/` + other + `"`} {

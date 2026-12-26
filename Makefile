@@ -21,7 +21,7 @@ test:
 	go test -race ./...
 
 # Boots real microVMs: needs a Mac with Apple silicon or Linux with KVM, and a
-# built image (./factory runner image build). Stop "factory runner run" first.
+# built image (./factory runner image build). Stop "factory runner start" first.
 integration:
 	go vet -tags integration ./internal/isolation
 	go test -tags integration -count=1 -v -timeout 30m ./internal/isolation

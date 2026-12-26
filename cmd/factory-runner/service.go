@@ -26,7 +26,7 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
-// waitRetry is how often "run --wait" looks again.
+// waitRetry is how often "start --wait" looks again.
 const waitRetry = 15 * time.Second
 
 var errRunning = errors.New("the runner is already running")
@@ -257,7 +257,7 @@ func offerStart(ctx context.Context) error {
 		}
 	}
 	if name == "" {
-		fmt.Println("Start the runner with: factory runner run")
+		fmt.Println("Start the runner with: factory runner start")
 		return nil
 	}
 	fmt.Print("Keep the runner running in the background from now on? [Y/n] ")

@@ -72,7 +72,7 @@ limited to the repo, with Contents and Pull requests set to read and write.
 
 ## Run a task
 
-Keep the runner up with `./factory runner run` in its own terminal, or in the background
+Keep the runner up with `./factory runner start` in its own terminal, or in the background
 with Homebrew. Then:
 
 ```sh

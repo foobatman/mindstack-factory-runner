@@ -6,7 +6,7 @@ Slack and Linear, which are not built yet.
 ## Parts
 
 ```
-factory runner task ...  ──files──▶  factory runner run  ──microsandbox──▶  microVM
+factory runner task ...  ──files──▶  factory runner start  ──microsandbox──▶  microVM
 (later: control plane)               queue, limits, traces                  Claude Code, repo,
                                                                             database, browser
 ```

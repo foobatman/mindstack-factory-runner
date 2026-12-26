@@ -46,7 +46,7 @@ Set up, once:
   factory runner version                  print the version
 
 Run:
-  factory runner run                      the runner; leave it open in its own terminal
+  factory runner start                    the runner; leave it open in its own terminal
   brew services start factory-runner
                                           or keep it in the background (Homebrew install)
   factory runner status                   whether it is running, and its tasks
@@ -87,8 +87,8 @@ func dispatch(ctx context.Context, args []string) error {
 	}
 	rest := args[1:]
 	switch args[0] {
-	case "run":
-		flags := flag.NewFlagSet("run", flag.ContinueOnError)
+	case "start":
+		flags := flag.NewFlagSet("start", flag.ContinueOnError)
 		wait := flags.Bool("wait", false, "wait for setup to finish instead of exiting")
 		if err := flags.Parse(rest); err != nil {
 			return err
@@ -283,7 +283,7 @@ func send(ctx context.Context, dir config.Dir, c *protocol.Command) error {
 			return ctx.Err()
 		case <-deadline:
 			os.Remove(path)
-			return errors.New("the runner did not respond: is factory runner run open?")
+			return errors.New("the runner did not respond: is factory runner start open?")
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

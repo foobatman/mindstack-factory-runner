@@ -2,7 +2,7 @@
 
 // Integration tests boot real microVMs from the built image. Run them with
 // "make integration" on an Apple silicon Mac or a Linux machine with KVM, after
-// "factory runner image build". Stop "factory runner run" first.
+// "factory runner image build". Stop "factory runner start" first.
 //
 // No Claude account or GitHub token is needed. The tests that run Claude Code
 // use a stand-in model inside the microVM and made-up tokens.

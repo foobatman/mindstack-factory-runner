@@ -17,7 +17,10 @@ work=$(mktemp -d)
 developer=$(brew developer)
 cleanup() {
   # Under "set -e" one failure here would skip the rest and fail the check.
-  brew uninstall --force factory-runner factory-runner-latest factory >/dev/null 2>&1 || true
+  # Full names, here and below: the real tap has packages with the same names.
+  for name in factory-runner factory-runner-latest factory; do
+    brew uninstall --force "$tap/$name" >/dev/null 2>&1 || true
+  done
   brew untrust "$tap" >/dev/null 2>&1 || true
   brew untap "$tap" || echo "check: could not untap $tap" >&2
   case $developer in *disabled*) brew developer off >/dev/null 2>&1 || true ;; esac
@@ -44,7 +47,7 @@ if grep -q 'conflicts_with' "$work/alone.log"; then
   echo "installing the only package warned about the missing one" >&2
   exit 1
 fi
-brew uninstall factory-runner-latest
+brew uninstall "$tap/factory-runner-latest"
 cp "$work/factory-runner.rb" "$(brew --repository "$tap")/Formula/"
 
 for name in factory-runner factory-runner-latest; do
@@ -59,5 +62,5 @@ for name in factory-runner factory-runner-latest; do
     exit 1
   fi
   grep -i 'conflicting formulae' "$work/second.log" || { cat "$work/second.log" >&2; exit 1; }
-  brew uninstall "$name"
+  brew uninstall "$tap/$name"
 done

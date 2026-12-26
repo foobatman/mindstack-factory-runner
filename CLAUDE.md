@@ -176,4 +176,4 @@ unit tests use that, and integration tests use whichever folder holds the image.
 | A blocked site answers with `403 network_policy_denied` | Expected: the filter replies instead of closing the connection |
 | Claude cannot run any command | The tool list in `internal/claude` or the permission flags changed |
 | Claude Code will not start: `bubblewrap is required` | The image is missing `bubblewrap`; rebuild it |
-| `the runner did not respond` | `factory runner run` is not open |
+| `the runner did not respond` | `factory runner start` is not open |
