@@ -198,7 +198,7 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 	// The runner is shutting down. A turn that got to its result all the same is
 	// recorded below: running it again would repeat it, or send a prompt over
 	// the question it has just asked. The caller starts nothing more.
-	if finished := err == nil && (turn.Outcome == claude.Done || turn.Outcome == claude.Asked); ctx.Err() != nil && !finished {
+	if finished := err == nil && (turn.Outcome == claude.Done || turn.Outcome == claude.Asked); m.ctx.Err() != nil && !finished {
 		requeue()
 		m.queueLocked(t)
 		return false
