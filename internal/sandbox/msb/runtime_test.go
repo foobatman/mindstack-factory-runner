@@ -1,6 +1,17 @@
 package msb
 
-import "testing"
+import (
+	"testing"
+
+	m "github.com/superradcompany/microsandbox/sdk/go"
+)
+
+// The runtime is installed by Version, so it must not fall behind go.mod.
+func TestVersionMatchesSDK(t *testing.T) {
+	if sdk := m.SDKVersion(); sdk != Version {
+		t.Errorf("go.mod has microsandbox %s, but Version is %s: update it and runtimeSHA256", sdk, Version)
+	}
+}
 
 func TestRuntimeOptions(t *testing.T) {
 	for _, c := range []struct{ os, arch, sum string }{

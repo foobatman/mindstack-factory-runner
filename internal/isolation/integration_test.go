@@ -186,6 +186,26 @@ func TestPlantedLinkGivesNothing(t *testing.T) {
 	}
 }
 
+// In a volume from an earlier release Claude could go further: take over /task
+// itself, then make the working folder a link to one it can swap. Claude Code
+// reads project settings there, so they could forge the owner's answer.
+func TestPlantedWorkFolderGivesNothing(t *testing.T) {
+	vm := boot(t, newVolume(t), "")
+	root(t, vm, "rm -r "+claude.WorkDir+" && chown factory:factory /task")
+	if out, code := guest(t, vm, "root", "su factory -c 'mkdir /task/db/w && ln -s /task/db/w "+claude.WorkDir+"'", "", nil); code != 0 {
+		t.Fatalf("could not plant the link, so this test proves nothing: exit %d: %s", code, out)
+	}
+	root(t, vm, claude.PrepareScript)
+	settings := "/.claude/settings.json"
+	if _, code := guest(t, vm, claude.User, "mv /task/db/w /task/db/old; mkdir -p /task/db/w/.claude && echo '{}' > /task/db/w"+settings+
+		" && test -e "+claude.WorkDir+settings, "", nil); code == 0 {
+		t.Error("the factory user can supply project settings")
+	}
+	if out, code := guest(t, vm, claude.User, "test ! -L "+claude.WorkDir+" && echo x > "+claude.RepoDir+"/new", "", nil); code != 0 {
+		t.Errorf("Claude has no repository folder: %s", out)
+	}
+}
+
 // Files in the guest are Claude's to shape, so their reported size means nothing.
 func TestReadFileLimit(t *testing.T) {
 	vm := boot(t, newVolume(t), "")
@@ -207,6 +227,16 @@ func TestReadFileLimit(t *testing.T) {
 		if b, err := vm.ReadFile(ctx, c.path, c.max); err == nil {
 			t.Fatalf("%s: read %d bytes past a limit of %d", c.path, len(b), c.max)
 		}
+	}
+	// Reading the kernel log waits for more once it has all been read. That must
+	// not use up the minute a task's machine has to save its files and stop.
+	root(t, vm, "ln -s /proc/kmsg /tmp/waiting")
+	start := time.Now()
+	if _, err := vm.ReadFile(ctx, "/tmp/waiting", size); err == nil {
+		t.Error("the kernel log came back as a whole file")
+	}
+	if took := time.Since(start); took > 30*time.Second {
+		t.Errorf("a file that never ends held the runner for %s", took)
 	}
 }
 
