@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"sort"
 	"time"
 
@@ -20,9 +18,9 @@ import (
 // maxBatchBytes keeps a batch of events well under protocol.MaxBodyBytes.
 const maxBatchBytes = 1 << 20
 
-// Report says how many more tasks this Mac can take, its limit, and which of
-// the control plane's tasks it still holds.
-func (m *Manager) Report() (free, limit int, live []protocol.LiveTask) {
+// Report says how many more tasks this Mac can take, its limit, and which tasks
+// of the enrollment runnerID it still holds.
+func (m *Manager) Report(runnerID string) (free, limit int, live []protocol.LiveTask) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	queued := 0
@@ -30,7 +28,7 @@ func (m *Manager) Report() (free, limit int, live []protocol.LiveTask) {
 		if t.State == Queued && m.active[t.ID] == nil {
 			queued++
 		}
-		if t.Remote && (m.active[t.ID] != nil || t.State == Queued || t.Sent < t.Events) {
+		if t.Remote && t.RunnerID == runnerID && (m.active[t.ID] != nil || t.State == Queued || t.Sent < t.Events) {
 			live = append(live, protocol.LiveTask{TaskID: t.ID, Attempt: t.Claim, Lease: t.Lease})
 		}
 	}
@@ -61,14 +59,15 @@ func (m *Manager) Report() (free, limit int, live []protocol.LiveTask) {
 	return max(0, min(free, room)), limit, live
 }
 
-// Unsent returns the next events the control plane has not saved, for one task
-// at a time. It returns no events when there is nothing to send.
-func (m *Manager) Unsent(skip map[string]bool) (string, []protocol.Event, error) {
+// Unsent returns the next events the control plane of the enrollment runnerID
+// has not saved, for one task at a time. It returns no events when there is
+// nothing to send.
+func (m *Manager) Unsent(runnerID string, skip map[string]bool) (string, []protocol.Event, error) {
 	m.mu.Lock()
 	var id string
 	var sent, last int
 	for _, t := range m.tasks {
-		if t.Remote && t.Sent < t.Events && !skip[t.ID] && (id == "" || t.ID < id) {
+		if t.Remote && t.RunnerID == runnerID && t.Sent < t.Events && !skip[t.ID] && (id == "" || t.ID < id) {
 			id, sent, last = t.ID, t.Sent, t.Events
 		}
 	}
@@ -76,37 +75,31 @@ func (m *Manager) Unsent(skip map[string]bool) (string, []protocol.Event, error)
 	if id == "" {
 		return "", nil, nil
 	}
-	f, err := os.Open(m.Dir.Path("traces", id, "events.jsonl"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return id, nil, err
-	}
 	var events []protocol.Event
-	if err == nil {
-		defer f.Close()
-		size := 0
-		d := json.NewDecoder(f)
-		for len(events) < protocol.MaxEventsBatch {
-			var e protocol.Event
-			if d.Decode(&e) != nil {
-				break
-			}
-			if e.N <= sent {
-				continue
-			}
-			b, err := json.Marshal(e)
-			if err != nil {
-				return id, nil, err
-			}
-			if len(b) > protocol.MaxEventBytes {
-				e = protocol.Event{N: e.N, Time: e.Time, TaskID: e.TaskID, Attempt: e.Attempt, Type: protocol.EventWarning,
-					Text: fmt.Sprintf("a %s event was too large to send; it is in the trace folder on the Mac", e.Type)}
-				b, _ = json.Marshal(e)
-			}
-			if size += len(b); size > maxBatchBytes && len(events) > 0 {
-				break
-			}
-			events = append(events, e)
+	var encodeErr error
+	size := 0
+	err := m.readEvents(id, func(e protocol.Event) bool {
+		if e.N <= sent {
+			return true
 		}
+		b, err := json.Marshal(e)
+		if err != nil {
+			encodeErr = err
+			return false
+		}
+		if len(b) > protocol.MaxEventBytes {
+			e = protocol.Event{N: e.N, Time: e.Time, TaskID: e.TaskID, Attempt: e.Attempt, Type: protocol.EventWarning,
+				Text: fmt.Sprintf("a %s event was too large to send; it is in the trace folder on the Mac", e.Type)}
+			b, _ = json.Marshal(e)
+		}
+		if size += len(b); size > maxBatchBytes && len(events) > 0 {
+			return false
+		}
+		events = append(events, e)
+		return len(events) < protocol.MaxEventsBatch
+	})
+	if err := errors.Join(err, encodeErr); err != nil {
+		return id, nil, err
 	}
 	if len(events) == 0 {
 		// The log lost what the count promised. Give up on it, or the task
@@ -126,20 +119,30 @@ func (m *Manager) Delivered(id string, n int) {
 	}
 }
 
-// StopRemote stops every task the control plane sent. It is what a runner does
-// when the control plane has revoked it.
-func (m *Manager) StopRemote(reason string) {
+// StopRemote stops every task the enrollment runnerID sent. It is what a runner
+// does when the control plane has revoked it.
+func (m *Manager) StopRemote(runnerID, reason string) {
+	m.stopRemote(reason, func(t *Task) bool { return t.RunnerID == runnerID })
+}
+
+// StopOthers stops the tasks of every enrollment but runnerID, which is empty if
+// this Mac is not enrolled. Nobody can follow or answer them any more.
+func (m *Manager) StopOthers(runnerID, reason string) {
+	m.stopRemote(reason, func(t *Task) bool { return t.RunnerID != runnerID })
+}
+
+func (m *Manager) stopRemote(reason string, match func(*Task) bool) {
 	m.mu.Lock()
-	var ids []string
+	var stop []*protocol.Command
 	for _, t := range m.tasks {
-		if t.Remote && (t.State == Queued || t.State == Running || t.State == Waiting) {
-			ids = append(ids, t.ID)
+		if t.Remote && match(t) && (t.State == Queued || t.State == Running || t.State == Waiting) {
+			stop = append(stop, &protocol.Command{Type: protocol.Stop, TaskID: t.ID, RunnerID: t.RunnerID, Reason: reason})
 		}
 	}
 	m.mu.Unlock()
-	for _, id := range ids {
-		if err := m.HandleRemote(&protocol.Command{Type: protocol.Stop, TaskID: id, Reason: reason}); err != nil {
-			m.Log.Warn("stopping task", "task", id, "error", err)
+	for _, c := range stop {
+		if err := m.HandleRemote(c); err != nil {
+			m.Log.Warn("stopping task", "task", c.TaskID, "error", err)
 		}
 	}
 }

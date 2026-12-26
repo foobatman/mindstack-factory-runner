@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"errors"
 	"testing"
 	"time"
 )
@@ -61,5 +62,38 @@ func TestDecodeRejects(t *testing.T) {
 		if _, err := Decode([]byte(s)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestOnlyExpiryIsNotCurrent(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	v := &Verifier{RunnerID: "r1", Key: &key.PublicKey}
+	v.SetLastSeq(5)
+	at := func(seq uint64, expires time.Duration) *Command {
+		c := cmd(seq, "x")
+		c.Expires = time.Now().Add(expires)
+		return c
+	}
+	wrongRunner := at(6, -time.Second)
+	wrongRunner.RunnerID = "r2"
+	for name, c := range map[string]struct {
+		command    *Command
+		notCurrent bool
+	}{
+		"expired":               {at(6, -time.Second), true},
+		"long lived":            {at(6, time.Hour), true},
+		"expired and replayed":  {at(5, -time.Second), false},
+		"expired, wrong runner": {wrongRunner, false},
+	} {
+		e, err := Sign(c.command, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := v.Verify(e); err == nil || errors.Is(err, ErrNotCurrent) != c.notCurrent {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if v.LastSeq() != 5 {
+		t.Errorf("a refused command moved the sequence to %d", v.LastSeq())
 	}
 }

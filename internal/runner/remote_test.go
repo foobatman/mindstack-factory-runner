@@ -10,7 +10,7 @@ import (
 
 func remoteStart(id string) *protocol.Command {
 	c := start(id)
-	c.ID, c.Lease, c.Attempt = "cmd-"+id, "lease-1", 3
+	c.ID, c.RunnerID, c.Lease, c.Attempt = "cmd-"+id, "r1", "lease-1", 3
 	return c
 }
 
@@ -21,7 +21,7 @@ func TestRemoteTaskIsReported(t *testing.T) {
 	}
 	wait(t, m, "t1", Idle)
 
-	free, limit, live := m.Report()
+	free, limit, live := m.Report("r1")
 	if free != 3 || limit != 4 {
 		t.Errorf("free %d, limit %d; want 3 and 4 on a Mac with 12 GB available", free, limit)
 	}
@@ -31,7 +31,7 @@ func TestRemoteTaskIsReported(t *testing.T) {
 		t.Fatalf("live = %+v", live)
 	}
 
-	id, got, err := m.Unsent(nil)
+	id, got, err := m.Unsent("r1", nil)
 	if err != nil || id != "t1" || len(got) < 3 {
 		t.Fatalf("unsent %q %d %v", id, len(got), err)
 	}
@@ -41,14 +41,14 @@ func TestRemoteTaskIsReported(t *testing.T) {
 		}
 	}
 	m.Delivered("t1", got[0].N)
-	if _, rest, _ := m.Unsent(nil); len(rest) != len(got)-1 {
+	if _, rest, _ := m.Unsent("r1", nil); len(rest) != len(got)-1 {
 		t.Errorf("after one delivery %d left, want %d", len(rest), len(got)-1)
 	}
 	m.Delivered("t1", got[len(got)-1].N)
-	if id, _, _ := m.Unsent(nil); id != "" {
+	if id, _, _ := m.Unsent("r1", nil); id != "" {
 		t.Errorf("still unsent: %q", id)
 	}
-	if _, _, live := m.Report(); len(live) != 0 {
+	if _, _, live := m.Report("r1"); len(live) != 0 {
 		t.Errorf("still live: %+v", live)
 	}
 }
@@ -62,7 +62,7 @@ func TestCommandIsAppliedOnce(t *testing.T) {
 		}
 		wait(t, m, "t1", Idle)
 	}
-	msg := &protocol.Command{ID: "cmd-2", Type: protocol.Message, TaskID: "t1", Prompt: "more", Lease: "lease-2", Attempt: 4}
+	msg := &protocol.Command{ID: "cmd-2", RunnerID: "r1", Type: protocol.Message, TaskID: "t1", Prompt: "more", Lease: "lease-2", Attempt: 4}
 	for range 2 {
 		if err := m.HandleRemote(msg); err != nil {
 			t.Fatal(err)
@@ -91,10 +91,10 @@ func TestControlPlaneCannotTouchLocalTasks(t *testing.T) {
 			t.Errorf("%s: %v", c.Type, err)
 		}
 	}
-	if id, _, _ := m.Unsent(nil); id != "" {
+	if id, _, _ := m.Unsent("r1", nil); id != "" {
 		t.Error("a local task would be reported to the control plane")
 	}
-	if _, _, live := m.Report(); len(live) != 0 {
+	if _, _, live := m.Report("r1"); len(live) != 0 {
 		t.Errorf("local task listed as live: %+v", live)
 	}
 }

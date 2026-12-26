@@ -30,6 +30,8 @@ type server struct {
 	acks     []protocol.Ack
 	events   []protocol.Event
 	revoked  bool
+	// hook, if set, answers a signed request itself and reports that it did.
+	hook func(w http.ResponseWriter, path string, body []byte) bool
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +56,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := protocol.VerifyRequest(r, body, s.device, time.Now()); err != nil {
 		s.t.Errorf("%s: %v", r.URL.Path, err)
+	}
+	if s.hook != nil && s.hook(w, r.URL.Path, body) {
+		return
 	}
 	if s.revoked {
 		http.Error(w, "revoked", http.StatusGone)
@@ -83,16 +88,17 @@ type tasks struct {
 	handled []string
 	unsent  []protocol.Event
 	stopped bool
+	current []string // the enrollments StopOthers was told to keep
 }
 
-func (f *tasks) Report() (int, int, []protocol.LiveTask) { return 4, 4, nil }
+func (f *tasks) Report(string) (int, int, []protocol.LiveTask) { return 4, 4, nil }
 func (f *tasks) HandleRemote(c *protocol.Command) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.handled = append(f.handled, c.ID)
 	return nil
 }
-func (f *tasks) Unsent(map[string]bool) (string, []protocol.Event, error) {
+func (f *tasks) Unsent(_ string, _ map[string]bool) (string, []protocol.Event, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.unsent) == 0 {
@@ -105,7 +111,12 @@ func (f *tasks) Delivered(_ string, n int) {
 	defer f.mu.Unlock()
 	f.unsent = slices.DeleteFunc(f.unsent, func(e protocol.Event) bool { return e.N <= n })
 }
-func (f *tasks) StopRemote(string) {
+func (f *tasks) StopOthers(current, _ string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.current = append(f.current, current)
+}
+func (f *tasks) StopRemote(string, string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stopped = true

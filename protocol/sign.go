@@ -35,6 +35,12 @@ func Sign(c *Command, key *ecdsa.PrivateKey) (*Envelope, error) {
 // MaxLifetime is the longest a command may stay valid.
 const MaxLifetime = 5 * time.Minute
 
+// ErrNotCurrent marks a command refused only for its expiry: it is properly
+// signed, addressed and numbered, but has expired or claims to be valid for too
+// long. A late delivery or a wrong clock does that, so it is worth being sent
+// again.
+var ErrNotCurrent = errors.New("command is not current; check that the clocks agree")
+
 // Verifier checks envelopes addressed to one runner and rejects replays.
 type Verifier struct {
 	RunnerID string
@@ -81,10 +87,6 @@ func (v *Verifier) Verify(e *Envelope) (*Command, error) {
 	switch {
 	case c.RunnerID != v.RunnerID:
 		return nil, fmt.Errorf("command is for runner %q", c.RunnerID)
-	case !now.Before(c.Expires):
-		return nil, errors.New("command expired")
-	case c.Expires.Sub(now) > MaxLifetime+time.Minute:
-		return nil, errors.New("command lifetime too long")
 	case c.ID == "":
 		return nil, errors.New("command has no id")
 	}
@@ -100,6 +102,13 @@ func (v *Verifier) Verify(e *Envelope) (*Command, error) {
 	}
 	if _, ok := v.seen[c.ID]; ok || c.Seq <= v.lastSeq {
 		return nil, errors.New("replayed or out-of-order command")
+	}
+	// Last, so that ErrNotCurrent means nothing else was wrong.
+	switch {
+	case !now.Before(c.Expires):
+		return nil, fmt.Errorf("command expired: %w", ErrNotCurrent)
+	case c.Expires.Sub(now) > MaxLifetime+time.Minute:
+		return nil, fmt.Errorf("command lifetime too long: %w", ErrNotCurrent)
 	}
 	v.seen[c.ID] = c.Expires
 	v.lastSeq = c.Seq

@@ -26,13 +26,24 @@ the rest; every request is signed with the device key (`protocol.SignRequest`).
   renews their leases. It returns signed commands. The runner checks signature,
   runner ID, expiry and sequence number (`protocol.Verifier`), applies them,
   and acknowledges each, with the reason if it refused. An unacknowledged
-  command is sent again, and a repeat is applied once.
+  command is sent again, and a repeat is applied once. A reply with no commands
+  is not followed by another call for at least a second.
+- **Late commands.** A command whose only fault is that it has expired, or is
+  valid for too long (`protocol.ErrNotCurrent`), is not acknowledged: late
+  delivery and a wrong clock cause that. The rest of its batch is left too, so
+  nothing overtakes it, and the runner warns and backs off before asking again.
 - **Events.** A task's `events.jsonl` is its outbox. Events stay there until the
   control plane has saved them, so being offline or restarting loses none. A
-  task counts as held until then.
+  task counts as held until then. Event numbers are never reused, a line cut
+  short by a crash is passed over, and a task whose events are not taken is set
+  aside for longer each time (up to a minute) while the others go on.
+- **Enrollments.** A task remembers the runner ID of the enrollment that sent
+  it. Only that enrollment's control plane hears about it or can act on it.
 - A command from the control plane cannot touch a task started on this Mac, and
   such tasks are never reported to it.
-- A revoked runner stops the control plane's tasks and forgets it.
+- A revoked runner stops the control plane's tasks and forgets it. So does
+  `factory runner unenroll`: a running runner stops those tasks, and one that
+  was not running stops them when it next starts.
 
 The control plane gets the text in events: Claude's progress lines, questions
 and results. Conversations and traces stay on the Mac.
@@ -57,6 +68,9 @@ One run, in `internal/runner/execute.go`:
 3. Read `stream-json` events. The result event decides what happens next.
 4. Copy the conversation out, then destroy the microVM.
 
+The input of a turn is saved with the task until the turn's result is recorded,
+so a runner that dies mid-turn runs it again.
+
 ## Questions
 
 Claude calls `AskUserQuestion`. The hook in `guest.py` finds no answer and
@@ -67,6 +81,15 @@ resumes the session with no prompt; the same hook then returns the answer.
 The hook is installed with `--settings` (`turnSettings` in `claude.go`), not
 managed settings: Claude Code 2.1.358 does not let a managed hook approve
 `AskUserQuestion`, and the answer is lost.
+
+While a question is open, only an answer reaches Claude. On this Mac
+`factory runner task send` counts as the answer; a message from the control
+plane waits and is sent after it, and only its `answer` command answers.
+
+Every string in a question is redacted. A round too large for one event
+(`protocol.MaxEventBytes`) is shortened field by field for sending, with the
+same number of questions and options. The runner keeps the full text and
+matches the answer to it.
 
 Settings that Claude can write must not be able to replace that answer:
 

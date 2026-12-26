@@ -104,7 +104,8 @@ The runner makes every connection, so no port is opened on your Mac. It accepts
 only signed commands, and only for repositories you approved. The control plane
 receives each task's events: progress, questions and results. Tasks you start
 with `factory runner task start` stay on your Mac. `factory runner unenroll`
-disconnects.
+disconnects and stops the tasks that control plane sent. Keep your Mac's clock
+set automatically: the runner will not apply a command that looks expired.
 
 ## What the microVM can reach
 

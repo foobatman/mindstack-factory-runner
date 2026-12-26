@@ -47,6 +47,7 @@ type Task struct {
 	Attempts  int       `json:"attempts"` // failed tries of the current input
 	Attempt   int       `json:"attempt"`  // turns started
 	Pending   []Input   `json:"pending,omitempty"`
+	Current   *Input    `json:"current,omitempty"` // the input of the turn under way
 	Question  *Question `json:"question,omitempty"`
 	Note      string    `json:"note,omitempty"`
 	CostUSD   float64   `json:"cost_usd,omitempty"`
@@ -54,6 +55,9 @@ type Task struct {
 	// Remote marks a task the control plane sent. Only those are reported to
 	// it, and only those can it act on.
 	Remote bool `json:"remote,omitempty"`
+	// RunnerID is the enrollment that sent a remote task. Only the control
+	// plane of that enrollment hears about it or may act on it.
+	RunnerID string `json:"runner_id,omitempty"`
 	// Lease and Claim are the control plane's lease and attempt number. Claim
 	// is not Attempt: that one counts turns on this Mac.
 	Lease string `json:"lease,omitempty"`

@@ -153,6 +153,7 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 		}
 		in := t.Pending[0]
 		t.Pending = t.Pending[1:]
+		t.Current = &in // saved until the result is, in case the runner dies
 		t.State = Running
 		t.Attempt++
 		snapshot := *t
@@ -177,6 +178,7 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 		return false
 	}
 	defer m.saveLocked(t)
+	t.Current = nil // every path below records what became of it
 	if turn.SessionID != "" {
 		t.SessionID = turn.SessionID
 	}
@@ -355,12 +357,18 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 	<-read
 	turn.Text = red.String(turn.Text)
 	for i := range turn.Questions {
+		// Every string in a question comes from the guest.
+		clean := func(s *string) {
+			leaked = leaked || red.Leaked(*s)
+			*s = red.String(*s)
+		}
 		q := &turn.Questions[i]
-		leaked = leaked || red.Leaked(q.Question)
-		q.Question = red.String(q.Question)
+		clean(&q.Question)
+		clean(&q.Header)
+		q.Header = cut(q.Header, maxHeaderBytes)
 		for j := range q.Options {
-			q.Options[j].Label = red.String(q.Options[j].Label)
-			q.Options[j].Description = red.String(q.Options[j].Description)
+			clean(&q.Options[j].Label)
+			clean(&q.Options[j].Description)
 		}
 	}
 	if leaked {
@@ -447,13 +455,8 @@ func (m *Manager) emitLocked(t *Task, e protocol.Event) {
 		e.Text = e.Text[:maxEventText] + "…"
 	}
 	e.Text = redact.New().String(e.Text)
-	f, err := m.openTrace(t.ID, "events.jsonl")
-	if err != nil {
-		m.Log.Error("event log", "error", err)
-		return
-	}
-	defer f.Close()
-	if err := json.NewEncoder(f).Encode(e); err != nil {
+	e.Questions = shorten(e.Questions)
+	if err := m.appendEvent(e); err != nil {
 		m.Log.Error("event log", "error", err)
 	}
 }

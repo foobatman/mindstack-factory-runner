@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -18,11 +19,12 @@ import (
 
 // Tasks is what the link needs from the task manager.
 type Tasks interface {
-	Report() (free, limit int, live []protocol.LiveTask)
+	Report(runnerID string) (free, limit int, live []protocol.LiveTask)
 	HandleRemote(*protocol.Command) error
-	Unsent(skip map[string]bool) (string, []protocol.Event, error)
+	Unsent(runnerID string, skip map[string]bool) (string, []protocol.Event, error)
 	Delivered(task string, n int)
-	StopRemote(reason string)
+	StopRemote(runnerID, reason string)
+	StopOthers(runnerID, reason string)
 }
 
 // Options configure Run.
@@ -71,6 +73,15 @@ func Run(ctx context.Context, o Options) {
 		id, err := Load(o.Dir)
 		if err != nil {
 			o.Log.Warn("reading the control plane settings", "error", err)
+		}
+		// Unenrolling and enrolling again end up here, whether or not the
+		// runner was running at the time.
+		var current string
+		if id != nil {
+			current = id.RunnerID
+		}
+		if err == nil {
+			o.Tasks.StopOthers(current, "this Mac is no longer enrolled with the control plane that sent it")
 		}
 		if id == nil {
 			sleep(ctx, 10*o.poll)
@@ -134,6 +145,12 @@ func (l *link) changed() bool {
 	return err == nil && (id == nil || id.RunnerID != l.id.RunnerID)
 }
 
+// current reports whether this Mac is still enrolled as this link is.
+func (l *link) current() bool {
+	id, err := Load(l.Dir)
+	return err == nil && id != nil && id.RunnerID == l.id.RunnerID
+}
+
 // run syncs and sends events until the identity changes or ctx ends.
 func (l *link) run(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -157,7 +174,12 @@ func (l *link) run(ctx context.Context) {
 		case ctx.Err() != nil:
 		case errors.Is(err, errRevoked):
 			l.Log.Warn("the control plane revoked this runner; stopping its tasks. Enroll again to reconnect")
-			l.Tasks.StopRemote("this runner was revoked")
+			l.Tasks.StopRemote(l.id.RunnerID, "this runner was revoked")
+			// The answer may be late: this Mac may have been enrolled again
+			// while the request was on its way, and that must be kept.
+			if !l.current() {
+				return
+			}
 			if err := Remove(l.Dir); err != nil {
 				l.Log.Error("removing the control plane settings", "error", err)
 			}
@@ -198,7 +220,7 @@ func (l *link) post(ctx context.Context, path string, in, out any) error {
 }
 
 func (l *link) report() protocol.SyncRequest {
-	free, limit, live := l.Tasks.Report()
+	free, limit, live := l.Tasks.Report(l.id.RunnerID)
 	return protocol.SyncRequest{Version: l.Version, FreeSlots: free, MaxSlots: limit, Live: live,
 		SignedIn: l.SignedIn == nil || l.SignedIn()}
 }
@@ -239,6 +261,7 @@ func (l *link) sync(ctx context.Context) error {
 	}()
 
 	var out protocol.SyncResponse
+	start := time.Now()
 	if err := l.post(held, protocol.PathSync, in, &out); err != nil {
 		select {
 		case <-stale:
@@ -256,13 +279,22 @@ func (l *link) sync(ctx context.Context) error {
 			return err
 		}
 	}
+	// A server that answers at once with nothing must not be asked in a loop.
+	if len(out.Commands) == 0 {
+		sleep(ctx, l.backoff-time.Since(start))
+	}
 	return nil
 }
 
-// apply verifies and applies one command, and saves the verdict.
+// apply verifies and applies one command, and saves the verdict. A command
+// that is only out of date gets no verdict: the error ends the batch, so that
+// no later command overtakes it, and it is sent again.
 func (l *link) apply(e *protocol.Envelope) error {
 	var ack protocol.Ack
 	c, err := l.verifier.Verify(e)
+	if errors.Is(err, protocol.ErrNotCurrent) {
+		return fmt.Errorf("left a command for later: %w", err)
+	}
 	if err == nil {
 		ack.ID = c.ID
 		err = l.Tasks.HandleRemote(c)
@@ -289,20 +321,32 @@ func truncate(s string, n int) string { return s[:min(len(s), n)] }
 
 func (l *link) save() error { return config.WriteJSON(statePath(l.Dir), l.state) }
 
-// sendEvents delivers events as they appear. A task whose events are refused is
-// set aside for a while, so it does not hold up the others.
+// sendEvents delivers events as they appear. A task whose events fail is set
+// aside, for longer each time, so it does not hold up the others.
 func (l *link) sendEvents(ctx context.Context) {
 	skip := map[string]bool{}
-	var skipped time.Time
+	type failure struct {
+		delay time.Duration
+		until time.Time
+	}
+	failed := map[string]failure{}
+	setAside := func(id string) {
+		f := failed[id]
+		f.delay = min(max(2*f.delay, l.backoff), 60*l.backoff)
+		f.until = time.Now().Add(f.delay)
+		failed[id], skip[id] = f, true
+	}
 	wait := l.backoff
 	for ctx.Err() == nil {
-		if time.Since(skipped) > 60*l.backoff {
-			clear(skip)
+		for id := range skip {
+			if time.Now().After(failed[id].until) {
+				delete(skip, id)
+			}
 		}
-		id, events, err := l.Tasks.Unsent(skip)
+		id, events, err := l.Tasks.Unsent(l.id.RunnerID, skip)
 		if err != nil {
 			l.Log.Warn("reading events", "task", id, "error", err)
-			skip[id], skipped = true, time.Now()
+			setAside(id)
 			continue
 		}
 		if len(events) == 0 {
@@ -315,16 +359,18 @@ func (l *link) sendEvents(ctx context.Context) {
 		switch {
 		case err == nil && out.Saved >= events[0].N:
 			l.Tasks.Delivered(id, min(out.Saved, events[len(events)-1].N))
+			delete(failed, id)
 			wait = l.backoff
-			continue
-		case errors.As(err, &status) && status.code == http.StatusBadRequest:
-			l.Log.Warn("the control plane refused events", "task", id, "error", err)
-			skip[id], skipped = true, time.Now()
-			continue
-		case ctx.Err() == nil && !errors.Is(err, errRevoked): // sync deals with revocation
-			l.Log.Warn("sending events", "task", id, "error", err)
+		case err == nil || errors.As(err, &status):
+			// The server answered, so the trouble may be with this task only.
+			l.Log.Warn("the control plane did not take events", "task", id, "error", err)
+			setAside(id)
+		default:
+			if ctx.Err() == nil && !errors.Is(err, errRevoked) { // sync deals with revocation
+				l.Log.Warn("sending events", "task", id, "error", err)
+			}
+			sleep(ctx, wait)
+			wait = min(2*wait, 30*l.backoff)
 		}
-		sleep(ctx, wait)
-		wait = min(2*wait, 30*l.backoff)
 	}
 }

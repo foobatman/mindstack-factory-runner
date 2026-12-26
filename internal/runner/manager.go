@@ -90,6 +90,14 @@ func New(ctx context.Context, o Options) (*Manager, error) {
 		if t.State == Running {
 			t.State = Queued
 		}
+		// The runner died during a turn, so its input goes round again.
+		if t.Current != nil {
+			t.Pending = append([]Input{*t.Current}, t.Pending...)
+			t.Current = nil
+		}
+		// The log is written before the task is saved, so it may be ahead.
+		// An event number must not be used twice.
+		t.Events = max(t.Events, m.lastEvent(t.ID))
 		m.tasks[t.ID] = &t
 	}
 	if err := o.Provider.Cleanup(ctx, vmPrefix); err != nil {
@@ -114,9 +122,13 @@ func (m *Manager) handle(c *protocol.Command, remote bool) error {
 	defer m.mu.Unlock()
 	defer m.scheduleLocked()
 
-	if t := m.tasks[c.TaskID]; t != nil {
+	t := m.tasks[c.TaskID]
+	if t != nil {
 		if remote && !t.Remote {
 			return fmt.Errorf("task %q was started on this Mac", t.ID)
+		}
+		if remote && t.RunnerID != c.RunnerID {
+			return fmt.Errorf("task %q belongs to an earlier enrollment of this Mac", t.ID)
 		}
 		if c.ID != "" && slices.Contains(t.Applied, c.ID) {
 			return nil
@@ -125,17 +137,30 @@ func (m *Manager) handle(c *protocol.Command, remote bool) error {
 			t.Lease, t.Claim = c.Lease, c.Attempt
 		}
 	}
+	if t == nil {
+		return m.applyLocked(c, remote) // startLocked records the ID itself
+	}
+	// Recorded first, so that the save which persists the command's effect
+	// also says it was applied.
+	before := t.Applied
+	t.record(c.ID)
 	if err := m.applyLocked(c, remote); err != nil {
+		t.Applied = before
 		return err
 	}
-	if t := m.tasks[c.TaskID]; t != nil && c.ID != "" {
-		t.Applied = append(t.Applied, c.ID)
-		if n := len(t.Applied); n > keptCommands {
-			t.Applied = t.Applied[n-keptCommands:]
-		}
-		return m.saveLocked(t)
+	return m.saveLocked(t)
+}
+
+// record remembers a command ID, so the command is not applied again.
+func (t *Task) record(id string) {
+	if id == "" {
+		return
 	}
-	return nil
+	// Clipped, so that the caller's copy of the old list stays as it was.
+	t.Applied = append(slices.Clip(t.Applied), id)
+	if n := len(t.Applied); n > keptCommands {
+		t.Applied = t.Applied[n-keptCommands:]
+	}
 }
 
 // keptCommands is how many command IDs a task remembers.
@@ -156,8 +181,10 @@ func (m *Manager) applyLocked(c *protocol.Command, remote bool) error {
 	r := m.active[t.ID]
 	switch c.Type {
 	case protocol.Message:
-		// A reply while a question is open counts as the answer.
-		if q := t.Question; q != nil {
+		// On this Mac a reply while a question is open counts as the answer.
+		// The control plane answers with an answer command only: its message
+		// may have been sent before the question was seen.
+		if q := t.Question; q != nil && !remote {
 			answers := map[string]string{}
 			for _, x := range q.Questions {
 				answers[x.Question] = c.Prompt
@@ -165,7 +192,7 @@ func (m *Manager) applyLocked(c *protocol.Command, remote bool) error {
 			return m.answerLocked(t, q.ID, answers)
 		}
 		t.Pending = append(t.Pending, Input{Text: c.Prompt, Context: c.Context})
-		if r == nil && t.State != Queued {
+		if r == nil && t.State != Queued && t.Question == nil {
 			t.Attempts = 0
 			m.queueLocked(t)
 		}
@@ -173,7 +200,7 @@ func (m *Manager) applyLocked(c *protocol.Command, remote bool) error {
 	case protocol.Answer:
 		return m.answerLocked(t, c.QuestionID, c.Answers)
 	case protocol.Stop:
-		t.State, t.Pending, t.Question = Stopped, nil, nil
+		t.State, t.Pending, t.Current, t.Question = Stopped, nil, nil, nil
 		m.emitLocked(t, protocol.Event{Type: protocol.EventStopped, Text: c.Reason})
 		if r != nil {
 			r.stop.Do(func() { r.stopped = true; close(r.interupt) })
@@ -232,8 +259,13 @@ func (m *Manager) startLocked(c *protocol.Command, existing *Task, remote bool) 
 	}
 	t := &Task{ID: c.TaskID, Repo: c.Repo, Branch: c.Branch, Profile: c.Profile, Created: time.Now(),
 		Pending: []Input{{Text: c.Prompt, Context: c.Context}}}
+	t.record(c.ID)
+	// An earlier task with this ID may have left a log. Number on from it and
+	// send none of it.
+	t.Events = m.lastEvent(t.ID)
+	t.Sent = t.Events
 	if remote {
-		t.Remote, t.Lease, t.Claim = true, c.Lease, c.Attempt
+		t.Remote, t.RunnerID, t.Lease, t.Claim = true, c.RunnerID, c.Lease, c.Attempt
 	}
 	if c.GitHubToken != "" {
 		m.githubToken[t.ID] = c.GitHubToken
@@ -250,17 +282,31 @@ func (m *Manager) answerLocked(t *Task, id string, answers map[string]string) er
 	if q == nil || q.ID != id {
 		return errors.New("that question is not open (already answered?)")
 	}
-	for _, x := range q.Questions {
+	// An answer may be keyed by the question as it was sent in the event,
+	// which is shortened if the round is large.
+	sent := shorten(q.Questions)
+	full := map[string]string{}
+	for i, x := range q.Questions {
 		a, ok := answers[x.Question]
+		if !ok {
+			a, ok = answers[sent[i].Question]
+		}
 		if !ok {
 			return fmt.Errorf("missing an answer to %q", x.Question)
 		}
 		if redact.New().String(a) != a {
 			return errors.New("the answer looks like a password or key; do not share secrets this way")
 		}
+		for j, o := range sent[i].Options {
+			if a == o.Label {
+				a = x.Options[j].Label
+				break
+			}
+		}
+		full[x.Question] = a
 	}
 	t.Question = nil
-	t.Pending = append([]Input{{QuestionID: id, Answers: answers}}, t.Pending...)
+	t.Pending = append([]Input{{QuestionID: id, Answers: full}}, t.Pending...)
 	if r := m.active[t.ID]; r != nil {
 		wake(r)
 	} else {
