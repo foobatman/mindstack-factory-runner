@@ -498,22 +498,30 @@ func askRound(r io.Reader, out io.Writer, questions []protocol.Question) (map[st
 
 // readAnswer turns what was typed into the labels of the options it names, or
 // leaves it as the owner's own words. Nothing but numbers is meant as a choice,
-// so if it names none it is refused rather than sent as text.
+// so if it names none it is refused rather than sent as text. A label comes
+// before a number, because it may look like one: "8080", or "10,000".
 func readAnswer(q protocol.Question, typed string) ([]string, error) {
+	labelled := func(s string) int {
+		return slices.IndexFunc(q.Options, func(o protocol.Option) bool { return strings.TrimSpace(plain(o.Label)) == s })
+	}
+	typed = strings.TrimSpace(typed)
+	if i := labelled(typed); i >= 0 {
+		return []string{q.Options[i].Label}, nil
+	}
 	if len(q.Options) == 0 || strings.Trim(typed, "0123456789, \t") != "" {
 		return []string{typed}, nil
 	}
 	var labels []string
 	for _, p := range strings.FieldsFunc(typed, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 1 || n > len(q.Options) {
-			// The label itself may be a number, such as a port.
-			n = 1 + slices.IndexFunc(q.Options, func(o protocol.Option) bool { return o.Label == p })
+		i := labelled(p)
+		if i < 0 {
+			n, err := strconv.Atoi(p)
+			if err != nil || n < 1 || n > len(q.Options) {
+				return nil, fmt.Errorf("there is no option %s; to answer with a number of your own, add a word to it", p)
+			}
+			i = n - 1
 		}
-		if n == 0 {
-			return nil, fmt.Errorf("there is no option %s; to answer with a number of your own, add a word to it", p)
-		}
-		if l := q.Options[n-1].Label; !slices.Contains(labels, l) {
+		if l := q.Options[i].Label; !slices.Contains(labels, l) {
 			labels = append(labels, l)
 		}
 	}

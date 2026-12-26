@@ -118,3 +118,23 @@ func TestPastAnswer(t *testing.T) {
 		}
 	}
 }
+
+// Claude may have been asking something else when it was interrupted. It must
+// not take the old answers for that question.
+func TestContinuePromptKeepsAnswersToTheirQuestions(t *testing.T) {
+	got := ContinuePrompt(map[string]string{"Which colour?": "blue-green"})
+	for _, want := range []string{
+		`"Which colour?": "blue-green"`,
+		"belong only to the questions listed",
+		"any other or later question",
+		"has NOT been answered",
+		"AskUserQuestion",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "last question") {
+		t.Errorf("the last question may be another one: %s", got)
+	}
+}

@@ -116,10 +116,16 @@ func Prompt(text string, context []protocol.Quote) string {
 // ContinuePrompt resumes a turn that was cut short after Claude had taken the
 // owner's answer. It repeats the answer: if the interruption came while the
 // question tool was still running, Claude Code records that the user refused it.
+// Claude may also have begun to ask something else, which nobody has seen, so
+// the prompt says which questions the answers are for.
 func ContinuePrompt(answers map[string]string) string {
 	j, _ := json.MarshalIndent(answers, "", " ")
-	return "You were interrupted. Continue where you left off. If your last question shows no answer, or says that " +
-		"I refused it, that is only because of the interruption. My answers, as JSON:\n" + string(j)
+	return "You were interrupted. Continue where you left off.\n\n" +
+		"Earlier you asked me the questions listed here, and I answered them. My answers, as JSON:\n" + string(j) + "\n\n" +
+		"These answers belong only to the questions listed. If one of those looks refused or unanswered, that is only " +
+		"because of the interruption: use the answer above. But any other or later question that looks refused, " +
+		"unanswered or stopped has NOT been answered. Do not guess its answer or take one from the list: if it still " +
+		"matters, ask it again with AskUserQuestion."
 }
 
 // AnswerTaken reports whether Claude Code refused to resume without a prompt

@@ -3,11 +3,13 @@ package runner
 import (
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/foobatman/mindstack-factory-runner/internal/sandbox"
+	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
 const (
@@ -181,5 +183,84 @@ func TestRefusedResumeDoesNotLoop(t *testing.T) {
 	defer f.mu.Unlock()
 	if len(f.stdins) != 3 { // the answer, then two attempts to continue
 		t.Errorf("Claude ran %d times: %q", len(f.stdins), f.stdins)
+	}
+}
+
+const askAgain = `"stop_reason":"tool_deferred","deferred_tool_use":{"id":"toolu_2","name":"AskUserQuestion","input":{"questions":[{"question":"And when?","options":[{"label":"now"},{"label":"later"}]}]}}`
+
+// The runner stops just after the turn that carried an answer got to its
+// result. The result counts: nothing is run again, and nothing new starts.
+func TestResultAtShutdown(t *testing.T) {
+	for name, c := range map[string]struct {
+		result  string
+		message bool // a follow-up is waiting
+		state   State
+		event   string
+	}{
+		"asked again":              {askAgain, false, Waiting, "And when?"},
+		"asked again, a follow-up": {askAgain, true, Waiting, "And when?"},
+		"done":                     {`"result":"it is finished"`, false, Idle, "it is finished"},
+		"done, a follow-up":        {`"result":"it is finished"`, true, Queued, "it is finished"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var m *Manager
+			f := answeredTurn(func(_ *fake, e sandbox.ExecSpec) (int, error) {
+				if c.message {
+					m.Handle(&protocol.Command{Type: protocol.Message, TaskID: "t1", Prompt: "also this"})
+				}
+				io.WriteString(e.Stdout, toolResult)
+				result(e.Stdout, c.result)
+				cancel()
+				return -1, context.Canceled
+			})
+			options := setup(t, f, time.Minute).Options
+			var err error
+			if m, err = New(ctx, options); err != nil {
+				t.Fatal(err)
+			}
+			m.Handle(start("t1"))
+			wait(t, m, "t1", Waiting)
+			if err := m.Handle(answer("blue-green")); err != nil {
+				t.Fatal(err)
+			}
+			<-ctx.Done()
+			m.Wait()
+
+			next, err := New(context.Background(), options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task := next.Tasks()[0]
+			if task.State != c.state || task.Attempts != 0 || (len(task.Pending) == 1) != c.message {
+				t.Fatalf("after restart: %s, %d attempts, pending %+v", task.State, task.Attempts, task.Pending)
+			}
+			if n := strings.Count(events(next, "t1"), c.event); n != 1 {
+				t.Errorf("%q is in the event log %d times", c.event, n)
+			}
+			next.Tick()
+			want := []string{}
+			if c.state == Waiting {
+				if task.Question == nil || task.Question.ID != "toolu_2" {
+					t.Fatalf("open question: %+v", task.Question)
+				}
+				a := answer("later")
+				a.QuestionID = "toolu_2"
+				if err := next.Handle(a); err != nil {
+					t.Fatal(err)
+				}
+				want = append(want, "") // the answer, with no prompt
+			}
+			if c.message {
+				want = append(want, "also this")
+			}
+			wait(t, next, "t1", Idle)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if got := f.stdins[2:]; !slices.Equal(got, want) {
+				t.Errorf("Claude was then sent %q, want %q", got, want)
+			}
+		})
 	}
 }

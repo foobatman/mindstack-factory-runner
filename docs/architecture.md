@@ -99,7 +99,8 @@ One run, in `internal/runner/execute.go`:
 
 The input of a turn is saved with the task until the turn's result is recorded,
 so a runner that dies mid-turn runs it again. An answer is the exception: see
-below.
+below. A turn that finishes or asks a question just as the runner shuts down is
+recorded as usual and not run again.
 
 ## Questions
 
@@ -117,6 +118,8 @@ whether Claude had taken it (`Input.resume`):
 - **Taken** (a tool result or a reply was seen): a prompt to continue, because
   Claude Code now refuses to resume without one. It repeats the answer, since an
   interruption while the question tool runs is recorded as the user refusing it.
+  It also says that any other question has not been answered, since Claude may
+  have started to ask one.
   The answer file is written too, in case a killed Claude Code had not saved that
   it took the answer.
 - **Unknown,** after the runner itself died: the answer. If Claude Code says that
