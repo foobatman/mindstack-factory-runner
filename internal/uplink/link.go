@@ -59,7 +59,7 @@ func Run(ctx context.Context, o Options) {
 		o.Log = slog.Default()
 	}
 	if o.poll == 0 {
-		o.poll = 500 * time.Millisecond
+		o.poll = 2 * time.Second // each look runs vm_stat on a Mac
 	}
 	if o.timeout == 0 {
 		o.timeout = 40 * time.Second // the server holds a sync for up to 25

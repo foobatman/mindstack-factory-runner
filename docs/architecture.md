@@ -1,19 +1,41 @@
 # Architecture
 
-This describes the code as it is. The product spec also covers the control plane,
-Slack and Linear, which are not built yet.
+This describes the code as it is. The control plane is a separate repository.
+The product spec also covers Slack and Linear, which are not built yet.
 
 ## Parts
 
 ```
 factory runner task ...  ──files──▶  factory runner start  ──microsandbox──▶  microVM
-(later: control plane)               queue, limits, traces                  Claude Code, repo,
+control plane            ◀──HTTPS──  queue, limits, traces                  Claude Code, repo,
                                                                             database, browser
 ```
 
-The runner opens no port. Today commands arrive as JSON files in
-`~/.mindstack-factory/spool`; the control plane will deliver the same
-`protocol.Command` over HTTPS, signed (`protocol.Verifier`).
+The runner opens no port. Commands arrive as JSON files in
+`~/.mindstack-factory/spool`, or from the control plane as the same
+`protocol.Command`, signed.
+
+## The control plane link
+
+`factory runner enroll` makes a device key and exchanges a one-time code for a
+runner ID and the key that signs commands. The code and all later traffic need
+https, except to a control plane on the same Mac. `internal/uplink` then does
+the rest; every request is signed with the device key (`protocol.SignRequest`).
+
+- **Sync.** A held call reports free slots and the tasks the runner holds, which
+  renews their leases. It returns signed commands. The runner checks signature,
+  runner ID, expiry and sequence number (`protocol.Verifier`), applies them,
+  and acknowledges each, with the reason if it refused. An unacknowledged
+  command is sent again, and a repeat is applied once.
+- **Events.** A task's `events.jsonl` is its outbox. Events stay there until the
+  control plane has saved them, so being offline or restarting loses none. A
+  task counts as held until then.
+- A command from the control plane cannot touch a task started on this Mac, and
+  such tasks are never reported to it.
+- A revoked runner stops the control plane's tasks and forgets it.
+
+The control plane gets the text in events: Claude's progress lines, questions
+and results. Conversations and traces stay on the Mac.
 
 ## A task
 

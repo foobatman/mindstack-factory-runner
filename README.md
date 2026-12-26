@@ -2,8 +2,8 @@
 
 Runs Claude Code on your own Mac inside disposable Linux microVMs
 ([microsandbox](https://github.com/superradcompany/microsandbox) 0.8.7). This is
-the runner and microVM from the V1 spec. The control plane, Slack and Linear are
-not built yet, so you drive it from the terminal. The task breakdown is in
+the runner and microVM from the V1 spec. You drive it from the terminal, or enroll
+it with a control plane. Slack and Linear are not built yet. The task breakdown is in
 [docs/tasks.md](docs/tasks.md).
 
 > **Status:** microVMs build and boot, and `factory runner verify` passes all 19 checks
@@ -87,6 +87,24 @@ with Homebrew. Then:
 
 Everything is kept in `~/.mindstack-factory`. Each task's conversation and events
 are under `traces/<task id>/`. They contain your code, so keep FileVault on.
+
+## Connect to a control plane
+
+The control plane (a separate repository) keeps the tasks and the queue and hands
+them to your runner. Get a one-time code from it, then:
+
+```sh
+./factory runner repo add you/repo
+./factory runner enroll XXXX-XXXX-XXXX-XXXX                      # a control plane on this Mac
+./factory runner enroll -url https://factory.example.com XXXX-XXXX-XXXX-XXXX
+./factory runner start
+```
+
+The runner makes every connection, so no port is opened on your Mac. It accepts
+only signed commands, and only for repositories you approved. The control plane
+receives each task's events: progress, questions and results. Tasks you start
+with `factory runner task start` stay on your Mac. `factory runner unenroll`
+disconnects.
 
 ## What the microVM can reach
 
