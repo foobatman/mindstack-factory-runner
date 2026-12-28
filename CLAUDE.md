@@ -149,6 +149,8 @@ unit tests use that, and integration tests use whichever folder holds the image.
 - A command carries no shell command, file path, program flag or Claude setting.
 - Everything from the guest is untrusted: validate it, cap its size, redact it,
   and never use it as a file path or an instruction.
+- The enrollment code goes only to a server that has proved the expected key, and
+  nothing in a reply counts while this Mac waits for approval.
 - Tokens are never written to a guest disk or a log. The GitHub token never
   enters the guest at all.
 - `--bare` stays off: it ignores subscription sign-ins.
@@ -169,6 +171,10 @@ unit tests use that, and integration tests use whichever folder holds the image.
   in `internal/image/image.go`; Node and its hashes in `provision.sh`. After
   changing one, rebuild the image and run `make integration`.
 - Work on a branch. Update `docs/` in the same change as the behaviour.
+- A change to a protection, a secret, what crosses the network or what a task can
+  reach also updates [`docs/security.md`](https://github.com/foobatman/mindstack-factory-control-plane/blob/main/docs/security.md)
+  in the control plane repository, in a paired pull request. That includes closing
+  or finding a gap, and renaming a test that it names.
 
 ## 7. When something fails
 

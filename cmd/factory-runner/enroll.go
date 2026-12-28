@@ -14,7 +14,6 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/internal/runner"
 	"github.com/foobatman/mindstack-factory-runner/internal/uplink"
-	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
 // console is where a command shows text and asks questions.
@@ -113,7 +112,6 @@ shows them, and factory runner repo remove takes one back.
 	} else if e.Replaced != "" {
 		fmt.Fprintf(c.out, "This Mac replaces %s, which is disconnected.\n", plain(e.Replaced))
 	}
-	fmt.Fprintln(c.out, "Control key fingerprint:", protocol.Fingerprint(e.ControlKey))
 	if runnerRunning(dir) {
 		fmt.Fprintln(c.out, "The runner is running and connects by itself within a few seconds. Check with: factory runner status")
 	} else {

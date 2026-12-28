@@ -190,6 +190,10 @@ GitHub and the registries are inspected. Anthropic is not. Your GitHub token sta
 on the Mac: the microVM holds a placeholder that the filter replaces on requests
 to GitHub.
 
+What the factory protects, how, and which gaps are known is in the
+[security document](https://github.com/foobatman/mindstack-factory-control-plane/blob/main/docs/security.md),
+in the control plane repository, for both.
+
 ## Differences from the spec
 
 - **No auto mode.** Claude Code 2.1.358 forces the default permission mode when

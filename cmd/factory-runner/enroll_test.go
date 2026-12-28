@@ -131,7 +131,10 @@ func TestEnrollConfirmsFirst(t *testing.T) {
 			t.Fatalf("%q: %v", typed, err)
 		}
 		after := out.String()[strings.Index(out.String(), "[y/N]"):]
-		has(t, after, cp.url, "Dana", "old-mac", protocol.Fingerprint(cp.control))
+		has(t, after, cp.url, "Dana", "old-mac")
+		if strings.Contains(after, protocol.Fingerprint(cp.control)) { // people would read out the wrong one
+			t.Errorf("a second fingerprint: %s", after)
+		}
 	}
 }
 
