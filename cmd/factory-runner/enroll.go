@@ -101,8 +101,16 @@ shows them, and factory runner repo remove takes one back.
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "\nConnected to %s for %s, as %s.\n", e.URL, plain(e.Owner), e.RunnerID)
-	if e.Replaced != "" {
+	verb := "Connected to"
+	if e.Awaiting {
+		verb = "Enrolled with"
+	}
+	fmt.Fprintf(c.out, "\n%s %s for %s, as %s.\n", verb, e.URL, plain(e.Owner), e.RunnerID)
+	if e.Awaiting {
+		if err := sayApproval(dir, e, c); err != nil {
+			return err
+		}
+	} else if e.Replaced != "" {
 		fmt.Fprintf(c.out, "This Mac replaces %s, which is disconnected.\n", plain(e.Replaced))
 	}
 	fmt.Fprintln(c.out, "Control key fingerprint:", protocol.Fingerprint(e.ControlKey))
@@ -110,6 +118,26 @@ shows them, and factory runner repo remove takes one back.
 		fmt.Fprintln(c.out, "The runner is running and connects by itself within a few seconds. Check with: factory runner status")
 	} else {
 		fmt.Fprintln(c.out, "Start the runner with: factory runner start")
+	}
+	return nil
+}
+
+// sayApproval tells the owner how this Mac gets approved. The fingerprint must not
+// travel with the code: whoever could take the code could change it there.
+func sayApproval(dir config.Dir, e *uplink.Enrollment, c console) error {
+	fingerprint, err := uplink.Fingerprint(dir)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, `
+This Mac waits for approval and gets no tasks until then. Read this command to the
+operator in person or on a call, not where you got the code. They have one day:
+
+  factory control-plane runner approve %s
+
+`, fingerprint)
+	if e.Replaced != "" {
+		fmt.Fprintf(c.out, "Once approved, this Mac will replace %s, which is then disconnected.\n", plain(e.Replaced))
 	}
 	return nil
 }

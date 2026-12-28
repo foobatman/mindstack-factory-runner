@@ -32,6 +32,7 @@ type fakeControlPlane struct {
 	mu     sync.Mutex
 	calls  []string
 	broken bool
+	waits  bool // enrolling needs approval
 }
 
 func (c *fakeControlPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -50,7 +51,7 @@ func (c *fakeControlPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == protocol.PathEnroll {
-		json.NewEncoder(w).Encode(protocol.EnrollResponse{RunnerID: "r1", Owner: "Dana", ControlKey: c.control, Replaced: "old-mac"})
+		json.NewEncoder(w).Encode(protocol.EnrollResponse{RunnerID: "r1", Owner: "Dana", ControlKey: c.control, Replaced: "old-mac", AwaitingApproval: c.waits})
 		return
 	}
 	w.Write([]byte("{}"))
@@ -132,6 +133,28 @@ func TestEnrollConfirmsFirst(t *testing.T) {
 		after := out.String()[strings.Index(out.String(), "[y/N]"):]
 		has(t, after, cp.url, "Dana", "old-mac", protocol.Fingerprint(cp.control))
 	}
+}
+
+func TestEnrollSaysThatApprovalIsNeeded(t *testing.T) {
+	dir, cp := freshMac(t)
+	cp.waits = true
+	c, out := typing("y\n")
+	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "-key", cp.pin(), "CODE"}, c); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := uplink.Fingerprint(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has(t, out.String(), "waits for approval", "factory control-plane runner approve "+fingerprint, "in person or on a call", "will replace old-mac")
+	if strings.Contains(out.String(), "is disconnected.") {
+		t.Errorf("the old Mac is still connected:\n%s", out)
+	}
+	s, err := connection(dir, false, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	has(t, s, "waiting for approval", fingerprint)
 }
 
 func TestEnrollFlags(t *testing.T) {
@@ -362,7 +385,7 @@ func TestStatusAfterTheControlPlaneDisconnects(t *testing.T) {
 }
 
 func TestAlertsHaveFixedText(t *testing.T) {
-	for _, a := range []uplink.Alert{uplink.AlertRevoked, uplink.AlertDuplicate} {
+	for _, a := range []uplink.Alert{uplink.AlertRevoked, uplink.AlertDuplicate, uplink.AlertApproved} {
 		text := alertText(a)
 		has(t, text, "factory runner status")
 		if strings.ContainsAny(text, "\"\\\n") {

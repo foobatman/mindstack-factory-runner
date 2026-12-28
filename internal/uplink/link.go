@@ -41,13 +41,16 @@ type Options struct {
 	// SignedIn reports whether a Claude sign-in is saved.
 	SignedIn func() bool
 	// Alert, if set, is called when the owner should be told that this Mac is
-	// not connected any more and will not reconnect by itself.
+	// not connected any more and will not reconnect by itself, or that it was
+	// approved.
 	Alert func(Alert)
 
-	poll     time.Duration // how often to look for local changes
-	timeout  time.Duration // longest one call may take
-	backoff  time.Duration // first wait after an error
-	minLease time.Duration // shortest lease the server can ask for
+	poll    time.Duration // how often to look for local changes
+	timeout time.Duration // longest one call may take
+	backoff time.Duration // first wait after an error
+	// waitEvery is how often at most to ask while this Mac waits for approval.
+	waitEvery time.Duration
+	minLease  time.Duration // shortest lease the server can ask for
 	// statusEvery is how often at most the status file is written if only times change.
 	statusEvery time.Duration
 	forget      func(config.Dir) error // removes the identity
@@ -88,6 +91,9 @@ const (
 	// timeout, the wait and one more hold, or one lost reply pauses every task.
 	defaultTimeout = 30 * time.Second
 	defaultBackoff = time.Second
+	// defaultWaitEvery is short enough that whoever is on the call sees the
+	// approval arrive.
+	defaultWaitEvery = 5 * time.Second
 
 	// shortestLease and maxLease bound what the server can ask for. A lease that
 	// two held calls outlast would keep pausing tasks.
@@ -109,6 +115,9 @@ func Run(ctx context.Context, o Options) {
 	}
 	if o.backoff == 0 {
 		o.backoff = defaultBackoff
+	}
+	if o.waitEvery == 0 {
+		o.waitEvery = defaultWaitEvery
 	}
 	if o.minLease == 0 {
 		o.minLease = shortestLease
@@ -214,6 +223,7 @@ type link struct {
 	lease    time.Duration
 	raised   bool      // the server asked for too short a lease, which was logged
 	synced   time.Time // when the last completed sync was sent; at first, now
+	awaiting bool      // the last reply said that this Mac has to be approved
 	record   *recorder
 }
 
@@ -281,7 +291,13 @@ func (l *link) run(ctx context.Context) error {
 				l.Log.Info("connected to the control plane again")
 			}
 			wait, last = l.backoff, ""
-			l.record.connected()
+			if l.record.connected(l.awaiting) {
+				l.Log.Info("this Mac was approved")
+				l.alert(AlertApproved)
+			}
+			if l.awaiting {
+				sleep(ctx, l.waitEvery)
+			}
 		case ctx.Err() != nil, errors.Is(err, errOutdated):
 		case errors.Is(err, errDuplicate):
 			l.Log.Error(DuplicateProblem)
@@ -464,6 +480,9 @@ func (l *link) sync(ctx context.Context) error {
 		default:
 			return err
 		}
+	}
+	if l.awaiting = out.AwaitingApproval; l.awaiting {
+		return nil // nothing else in the reply counts: this Mac gets no work yet
 	}
 	if out.LeaseSeconds > 0 {
 		l.lease = time.Duration(min(out.LeaseSeconds, int(maxLease/time.Second))) * time.Second

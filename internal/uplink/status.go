@@ -26,6 +26,9 @@ type Status struct {
 	// Connected is set while syncs succeed. It is only true of the process that
 	// wrote it, and only for as long as LastContact is recent.
 	Connected bool `json:"connected"`
+	// Awaiting is set until an operator has approved this Mac. It is kept with
+	// Disconnected, to say that this never happened.
+	Awaiting bool `json:"awaiting,omitempty"`
 	// LastContact is when the control plane last accepted a call.
 	LastContact time.Time `json:"last_contact,omitzero"`
 	Trouble     *Trouble  `json:"trouble,omitempty"`
@@ -55,6 +58,7 @@ type Alert string
 const (
 	AlertRevoked   Alert = "revoked"
 	AlertDuplicate Alert = "duplicate"
+	AlertApproved  Alert = "approved"
 )
 
 // Trouble is why the last sync failed.
@@ -168,7 +172,7 @@ func (r *recorder) updateLocked(notable bool, change func(*Status)) {
 	}
 	was := r.status
 	change(&r.status)
-	noticed := notable || was.Connected != r.status.Connected || (was.Trouble == nil) != (r.status.Trouble == nil) ||
+	noticed := notable || was.Connected != r.status.Connected || was.Awaiting != r.status.Awaiting || (was.Trouble == nil) != (r.status.Trouble == nil) ||
 		was.Trouble != nil && *was.Trouble != *r.status.Trouble
 	// Go's own clock stands still while a Mac sleeps, so the wall clock is used.
 	since := time.Now().Round(0).Sub(r.written.Round(0))
@@ -303,9 +307,14 @@ func clockAhead(date string, received time.Time, wall, awake time.Duration) (tim
 	return received.Round(0).Sub(sent).Truncate(time.Second), true
 }
 
-// connected notes that a sync was completed.
-func (r *recorder) connected() {
-	r.update(func(s *Status) { s.Connected, s.Trouble = true, nil })
+// connected notes that a sync was completed, and whether this Mac still has to be
+// approved. It reports whether that has just happened.
+func (r *recorder) connected(awaiting bool) (approved bool) {
+	r.update(func(s *Status) {
+		approved = s.Awaiting && !awaiting
+		s.Connected, s.Trouble, s.Awaiting = true, nil, awaiting
+	})
+	return approved
 }
 
 // trouble notes that a sync failed. The time stays that of the first failure of
@@ -327,7 +336,7 @@ func (r *recorder) disconnected(url string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if s := r.status; s.Disconnected == nil {
-		r.status = Status{RunnerID: s.RunnerID, LastContact: s.LastContact, Disconnected: &Disconnected{URL: url, At: time.Now()}}
+		r.status = Status{RunnerID: s.RunnerID, LastContact: s.LastContact, Awaiting: s.Awaiting, Disconnected: &Disconnected{URL: url, At: time.Now()}}
 	}
 	return r.write()
 }
@@ -372,8 +381,18 @@ type Runner struct {
 // Describe says, for people, how the link to the control plane is doing, a line
 // each.
 func Describe(dir config.Dir, id *Identity, r Runner, now time.Time) []string {
-	running := r.Running
 	s := readStatus(dir)
+	lines := describe(dir, s, id, r, now)
+	if id != nil && s.RunnerID == id.RunnerID && s.Awaiting && s.Disconnected == nil && !id.Copied() {
+		if fingerprint, err := Fingerprint(dir); err == nil {
+			lines = append(lines, "waiting for approval: read this Mac's key fingerprint to the operator, in person or on a call: "+fingerprint)
+		}
+	}
+	return lines
+}
+
+func describe(dir config.Dir, s Status, id *Identity, r Runner, now time.Time) []string {
+	running := r.Running
 	if id == nil {
 		if s.Disconnected == nil {
 			return nil
@@ -467,6 +486,11 @@ func Describe(dir config.Dir, id *Identity, r Runner, now time.Time) []string {
 func disconnectedLine(s Status) string {
 	// "Revoked" covers both: the control plane does not say which it was.
 	url := oneLine(s.Disconnected.URL, 200)
+	if s.Awaiting {
+		return fmt.Sprintf("this Mac was not approved: %s refused it on %s, because an operator rejected it, nobody approved it within a day, "+
+			"or you enrolled again. To try again, get a new code and run the factory runner enroll command that comes with it. "+
+			"To clear this message, run factory runner unenroll", url, s.Disconnected.At.Local().Format("2 Jan at 15:04"))
+	}
 	return fmt.Sprintf("%s disconnected this Mac on %s and stopped its tasks: %s was revoked, by the operator or because "+
 		"you enrolled another Mac. To connect again, get a new code and run the factory runner enroll command that comes with it. "+
 		"To clear this message, run factory runner unenroll",

@@ -227,7 +227,11 @@ func discardPending(dir config.Dir) error {
 // Enrollment is the result of enrolling.
 type Enrollment struct {
 	*Identity
-	Replaced string // the name of the Mac this one took the place of, if any
+	// Replaced is the name of the Mac this one took the place of, or will once
+	// it is approved, if any.
+	Replaced string
+	// Awaiting means that an operator has to approve this Mac first.
+	Awaiting bool
 }
 
 var runnerIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -324,10 +328,13 @@ func Enroll(ctx context.Context, dir config.Dir, address, pin, code, version str
 	if err := remove(statusPath(dir)); err != nil { // it is about an earlier enrollment
 		return nil, err
 	}
+	if out.AwaitingApproval { // the link writes it too, so an error does not matter
+		config.WriteJSON(statusPath(dir), Status{RunnerID: id.RunnerID, Awaiting: true})
+	}
 	if err := config.WriteJSON(identityPath(dir), id); err != nil {
 		return nil, err
 	}
-	return &Enrollment{Identity: id, Replaced: oneLine(out.Replaced, 200)}, discardPending(dir)
+	return &Enrollment{Identity: id, Replaced: oneLine(out.Replaced, 200), Awaiting: out.AwaitingApproval}, discardPending(dir)
 }
 
 // Revoke tells the control plane to stop trusting this Mac. It must not be used
@@ -352,6 +359,20 @@ func Revoke(ctx context.Context, dir config.Dir, id *Identity) error {
 		return nil
 	}
 	return err
+}
+
+// Fingerprint is that of this Mac's own key, for its owner to read to the
+// operator who approves it.
+func Fingerprint(dir config.Dir) (string, error) {
+	key, err := deviceKey(dir)
+	if err != nil {
+		return "", err
+	}
+	public, err := protocol.MarshalPublicKey(&key.PublicKey)
+	if err != nil {
+		return "", err
+	}
+	return protocol.Fingerprint(public), nil
 }
 
 func deviceKey(dir config.Dir) (*ecdsa.PrivateKey, error) {
