@@ -232,12 +232,53 @@ type Enrollment struct {
 
 var runnerIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// Enroll exchanges a one-time code for an identity and saves it. If the reply is
+// challenge has the server at base prove that it is the control plane whose key
+// pin names, and returns that key. Nothing secret is sent.
+func challenge(ctx context.Context, base, pin string) ([]byte, error) {
+	random := make([]byte, 16)
+	if _, err := rand.Read(random); err != nil {
+		return nil, err
+	}
+	nonce := hex.EncodeToString(random)
+	body, err := json.Marshal(protocol.HelloRequest{Nonce: nonce})
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+protocol.PathHello, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	var out protocol.HelloResponse
+	_, err = do(httpClient(), req, &out)
+	if e := (*statusError)(nil); errors.As(err, &e) && e.status == http.StatusNotFound {
+		return nil, fmt.Errorf("%s cannot prove who it is: update the control plane first", base)
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch err := out.Verify(pin, base, nonce); {
+	case errors.Is(err, protocol.ErrOtherAddress):
+		return nil, fmt.Errorf("the control plane says that it is reached at %s, not at %s", oneLine(out.Address, 200), base)
+	case err != nil:
+		return nil, fmt.Errorf("the server at %s is not the control plane you want to connect to: %w", base, err)
+	}
+	return out.ControlKey, nil
+}
+
+// Enroll exchanges a one-time code for an identity and saves it. The code is only
+// sent to a server that has the key pin names: see protocol.KeyPin. If the reply is
 // lost, calling it again with the same code and address completes the enrollment.
-func Enroll(ctx context.Context, dir config.Dir, address, code, version string) (*Enrollment, error) {
+func Enroll(ctx context.Context, dir config.Dir, address, pin, code, version string) (*Enrollment, error) {
 	base, err := CheckURL(address)
 	if err != nil {
 		return nil, err
+	}
+	control, err := challenge(ctx, base, pin)
+	if err != nil {
+		return nil, fmt.Errorf("%w (the code was not sent)", err)
 	}
 	code = strings.TrimSpace(code)
 	key, err := pendingKey(dir, base, code)
@@ -266,8 +307,8 @@ func Enroll(ctx context.Context, dir config.Dir, address, code, version string) 
 		}
 		return nil, err
 	}
-	if _, err := protocol.ParsePublicKey(out.ControlKey); err != nil {
-		return nil, fmt.Errorf("control plane key: %w", err)
+	if !bytes.Equal(out.ControlKey, control) {
+		return nil, errors.New("the control plane answered with another key than the one it proved to have")
 	}
 	if !runnerIDRe.MatchString(out.RunnerID) {
 		return nil, errors.New("the control plane sent no usable runner id")
@@ -276,7 +317,7 @@ func Enroll(ctx context.Context, dir config.Dir, address, code, version string) 
 	if err != nil {
 		return nil, err
 	}
-	id := &Identity{URL: base, RunnerID: out.RunnerID, Owner: oneLine(out.Owner, 200), ControlKey: out.ControlKey, Machine: machineHash()}
+	id := &Identity{URL: base, RunnerID: out.RunnerID, Owner: oneLine(out.Owner, 200), ControlKey: control, Machine: machineHash()}
 	if err := dir.SetSecret(keyName, base64.StdEncoding.EncodeToString(der)); err != nil {
 		return nil, err
 	}

@@ -3,8 +3,12 @@ package uplink
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -55,7 +59,7 @@ func unenrolled(t *testing.T) (*server, config.Dir, string) {
 
 func TestEnrollAsksAndSaves(t *testing.T) {
 	s, dir, url := unenrolled(t)
-	got, err := Enroll(context.Background(), dir, url, " good-code ", "v9")
+	got, err := Enroll(context.Background(), dir, url, s.pin(), " good-code ", "v9")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +78,7 @@ func TestEnrollAsksAndSaves(t *testing.T) {
 func TestLostEnrollmentReply(t *testing.T) {
 	s, dir, url := unenrolled(t)
 	s.answer(loseReplies)
-	if _, err := Enroll(context.Background(), dir, url, "good-code", "test"); err == nil {
+	if _, err := Enroll(context.Background(), dir, url, s.pin(), "good-code", "test"); err == nil {
 		t.Fatal("no error without a reply")
 	}
 	if id, _ := Load(dir); id != nil {
@@ -88,7 +92,7 @@ func TestLostEnrollmentReply(t *testing.T) {
 		t.Error("the code is on disk")
 	}
 	s.answer(nil)
-	if _, err := Enroll(context.Background(), dir, url, "good-code", "test"); err != nil {
+	if _, err := Enroll(context.Background(), dir, url, s.pin(), "good-code", "test"); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.requests()) != 2 || !bytes.Equal(s.requests()[0].PublicKey, s.requests()[1].PublicKey) {
@@ -127,9 +131,15 @@ func TestPendingKeyIsDiscarded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var mu sync.Mutex
 			var keys [][]byte
+			key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 			web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				if r.URL.Path == protocol.PathHello {
+					answerHello(w, r, body, key)
+					return
+				}
 				var in protocol.EnrollRequest
-				json.NewDecoder(r.Body).Decode(&in)
+				json.Unmarshal(body, &in)
 				mu.Lock()
 				keys = append(keys, in.PublicKey)
 				mu.Unlock()
@@ -145,8 +155,8 @@ func TestPendingKeyIsDiscarded(t *testing.T) {
 			if c.otherServer {
 				second = strings.Replace(web.URL, "127.0.0.1", "localhost", 1)
 			}
-			Enroll(context.Background(), dir, web.URL, c.first, "test")
-			Enroll(context.Background(), dir, second, c.second, "test")
+			Enroll(context.Background(), dir, web.URL, pinOf(key), c.first, "test")
+			Enroll(context.Background(), dir, second, pinOf(key), c.second, "test")
 			mu.Lock()
 			defer mu.Unlock()
 			if len(keys) != 2 || bytes.Equal(keys[0], keys[1]) != c.reused {
@@ -160,6 +170,7 @@ func TestPendingKeyIsDiscarded(t *testing.T) {
 func TestEnrollReplyIsChecked(t *testing.T) {
 	s, dir, url := unenrolled(t)
 	control, _ := protocol.MarshalPublicKey(&s.key.PublicKey)
+	another, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	reply := func(r protocol.EnrollResponse) {
 		s.answer(func(w http.ResponseWriter, _ string, _ []byte) bool { json.NewEncoder(w).Encode(r); return true })
 	}
@@ -167,14 +178,15 @@ func TestEnrollReplyIsChecked(t *testing.T) {
 		"no runner id":  {ControlKey: control},
 		"bad runner id": {RunnerID: "r1\nX: y", ControlKey: control},
 		"no key":        {RunnerID: "r1"},
+		"another key":   {RunnerID: "r1", ControlKey: proof(another, "", "").ControlKey},
 	} {
 		reply(r)
-		if _, err := Enroll(context.Background(), dir, url, "good-code", "test"); err == nil {
+		if _, err := Enroll(context.Background(), dir, url, s.pin(), "good-code", "test"); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
 	reply(protocol.EnrollResponse{RunnerID: "r1", ControlKey: control, Owner: "a\x1b[2Jb" + strings.Repeat("x", 1000), Replaced: "\x1bmac"})
-	got, err := Enroll(context.Background(), dir, url, "good-code", "test")
+	got, err := Enroll(context.Background(), dir, url, s.pin(), "good-code", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,15 +244,15 @@ func TestPendingKeyIsNotUsedOnACopy(t *testing.T) {
 	thisMac(t, "A", nil)
 	s, dir, url := unenrolled(t)
 	s.answer(loseReplies)
-	Enroll(context.Background(), dir, url, "good-code", "test")
+	Enroll(context.Background(), dir, url, s.pin(), "good-code", "test")
 	thisMac(t, "B", nil)
-	Enroll(context.Background(), dir, url, "good-code", "test")
+	Enroll(context.Background(), dir, url, s.pin(), "good-code", "test")
 	if len(s.requests()) != 2 || bytes.Equal(s.requests()[0].PublicKey, s.requests()[1].PublicKey) {
 		t.Error("a copied folder used the other Mac's key")
 	}
 	// Not being able to tell is not a reason to lose the enrollment.
 	thisMac(t, "", errors.New("unreadable"))
-	Enroll(context.Background(), dir, url, "good-code", "test")
+	Enroll(context.Background(), dir, url, s.pin(), "good-code", "test")
 	if len(s.requests()) != 3 || !bytes.Equal(s.requests()[1].PublicKey, s.requests()[2].PublicKey) {
 		t.Error("the key was thrown away because the hardware id could not be read")
 	}

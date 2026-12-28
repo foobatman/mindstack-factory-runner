@@ -65,12 +65,13 @@ var commands = []command{
 		options: plainly(func(_ context.Context, dir config.Dir, _ []string, _ console) error {
 			return saveSecret(dir, runner.GitHubToken, "Paste a fine-grained GitHub token limited to the repo (Contents and Pull requests: read and write)")
 		})},
-	{name: "enroll", args: "[-url URL] [-yes] <code>", takes: 1, about: "Connects this Mac to a control plane. It asks first.",
+	{name: "enroll", args: "[-url URL -key KEY] [-yes] <code>", takes: 1, about: "Connects this Mac to a control plane. It asks first.",
 		options: func(f *flag.FlagSet) action {
-			address := f.String("url", defaultControlPlane, "control plane address")
+			address := f.String("url", "", "control plane address, from the command that came with the code")
+			key := f.String("key", "", "the control plane's key, from the command that came with the code")
 			yes := f.Bool("yes", false, "connect without asking")
 			return func(ctx context.Context, dir config.Dir, args []string, c console) error {
-				return enroll(ctx, dir, *address, args[0], *yes, c)
+				return enroll(ctx, dir, *address, *key, args[0], *yes, c)
 			}
 		}},
 	{name: "unenroll", args: "[-yes]", about: "Disconnects this Mac from the control plane. It asks first.",

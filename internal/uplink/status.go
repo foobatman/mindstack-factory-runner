@@ -468,9 +468,9 @@ func disconnectedLine(s Status) string {
 	// "Revoked" covers both: the control plane does not say which it was.
 	url := oneLine(s.Disconnected.URL, 200)
 	return fmt.Sprintf("%s disconnected this Mac on %s and stopped its tasks: %s was revoked, by the operator or because "+
-		"you enrolled another Mac. To connect again, get a new code and run factory runner enroll -url %s <code>. "+
+		"you enrolled another Mac. To connect again, get a new code and run the factory runner enroll command that comes with it. "+
 		"To clear this message, run factory runner unenroll",
-		url, s.Disconnected.At.Local().Format("2 Jan at 15:04"), oneLine(s.RunnerID, 64), url)
+		url, s.Disconnected.At.Local().Format("2 Jan at 15:04"), oneLine(s.RunnerID, 64))
 }
 
 // refusedBecause explains a refusal and how to end it. The control plane's own

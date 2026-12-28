@@ -42,7 +42,7 @@ Set up, once:
   factory runner repo add <owner/name>    approve a repository; see also:
                                           factory runner repo list, factory runner repo remove
   factory runner github-token             save a token for private repos and pull requests
-  factory runner enroll [-url URL] <code> connect this Mac to a control plane; it asks first (-yes: does not)
+  factory runner enroll <code>            connect this Mac to a control plane; it asks first (-yes: does not)
   factory runner unenroll                 disconnect it; it asks first (-yes: does not)
   factory runner verify                   check the isolation
   factory runner doctor                   check this Mac

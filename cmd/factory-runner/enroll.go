@@ -17,9 +17,6 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
-// defaultControlPlane is a control plane running on this Mac.
-const defaultControlPlane = "http://127.0.0.1:8080"
-
 // console is where a command shows text and asks questions.
 type console struct {
 	in       io.Reader
@@ -62,8 +59,8 @@ func (c console) confirm(ctx context.Context, question string) error {
 
 // enroll connects this Mac to a control plane with a one-time code. The control
 // plane can then send tasks for the approved repositories, and approve more.
-func enroll(ctx context.Context, dir config.Dir, address, code string, yes bool, c console) error {
-	base, err := uplink.CheckURL(address)
+func enroll(ctx context.Context, dir config.Dir, address, key, code string, yes bool, c console) error {
+	base, pin, warning, err := controlPlane(address, key)
 	if err != nil {
 		return err
 	}
@@ -83,6 +80,9 @@ func enroll(ctx context.Context, dir config.Dir, address, code string, yes bool,
 	if len(cfg.Repos) > 0 {
 		repos = strings.Join(cfg.Repos, ", ")
 	}
+	if warning != "" {
+		fmt.Fprintln(c.out, warning)
+	}
 	fmt.Fprintf(c.out, `Control plane: %s
 Approved repositories: %s
 
@@ -97,7 +97,7 @@ shows them, and factory runner repo remove takes one back.
 			return err
 		}
 	}
-	e, err := uplink.Enroll(ctx, dir, base, code, version)
+	e, err := uplink.Enroll(ctx, dir, base, pin, code, version)
 	if err != nil {
 		return err
 	}

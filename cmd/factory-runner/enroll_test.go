@@ -23,9 +23,10 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
-// controlPlane answers enroll and unenroll and counts what it was asked.
-type controlPlane struct {
+// fakeControlPlane answers enroll and unenroll and counts what it was asked.
+type fakeControlPlane struct {
 	url     string
+	key     *ecdsa.PrivateKey
 	control []byte
 
 	mu     sync.Mutex
@@ -33,9 +34,16 @@ type controlPlane struct {
 	broken bool
 }
 
-func (c *controlPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (c *fakeControlPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if r.URL.Path == protocol.PathHello { // it gives nothing away, so it does not count
+		var in protocol.HelloRequest
+		json.NewDecoder(r.Body).Decode(&in)
+		signature, _ := ecdsa.SignASN1(rand.Reader, c.key, protocol.HelloDigest(c.url, in.Nonce))
+		json.NewEncoder(w).Encode(protocol.HelloResponse{ControlKey: c.control, Address: c.url, Signature: signature})
+		return
+	}
 	c.calls = append(c.calls, r.URL.Path)
 	if c.broken {
 		http.Error(w, "bad gateway", http.StatusBadGateway)
@@ -48,20 +56,22 @@ func (c *controlPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("{}"))
 }
 
-func (c *controlPlane) called() string {
+func (c *fakeControlPlane) pin() string { return protocol.KeyPin(c.control) }
+
+func (c *fakeControlPlane) called() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return strings.Join(c.calls, " ")
 }
 
-func freshMac(t *testing.T) (config.Dir, *controlPlane) {
+func freshMac(t *testing.T) (config.Dir, *fakeControlPlane) {
 	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	control, err := protocol.MarshalPublicKey(&key.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp := &controlPlane{control: control}
+	cp := &fakeControlPlane{key: key, control: control}
 	web := httptest.NewServer(cp)
 	t.Cleanup(web.Close)
 	cp.url = web.URL
@@ -104,7 +114,7 @@ func TestEnrollConfirmsFirst(t *testing.T) {
 	for _, typed := range []string{"n\n", "\n", "", "yep\n"} {
 		dir, cp := freshMac(t)
 		c, out := typing(typed)
-		if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, c); err == nil {
+		if err := run(context.Background(), []string{"enroll", "-url", cp.url, "-key", cp.pin(), "CODE"}, c); err == nil {
 			t.Errorf("%q: no error", typed)
 		}
 		if cp.called() != "" || isEnrolled(t, dir) {
@@ -116,7 +126,7 @@ func TestEnrollConfirmsFirst(t *testing.T) {
 	for _, typed := range []string{"y\n", "Yes\n"} {
 		dir, cp := freshMac(t)
 		c, out := typing(typed)
-		if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, c); err != nil || !isEnrolled(t, dir) {
+		if err := run(context.Background(), []string{"enroll", "-url", cp.url, "-key", cp.pin(), "CODE"}, c); err != nil || !isEnrolled(t, dir) {
 			t.Fatalf("%q: %v", typed, err)
 		}
 		after := out.String()[strings.Index(out.String(), "[y/N]"):]
@@ -125,14 +135,14 @@ func TestEnrollConfirmsFirst(t *testing.T) {
 }
 
 func TestEnrollFlags(t *testing.T) {
-	for name, args := range map[string]func(url string) []string{
-		"flags first": func(u string) []string { return []string{"-yes", "-url", u, "CODE"} },
-		"code first":  func(u string) []string { return []string{"CODE", "-url", u, "-yes"} },
-		"in between":  func(u string) []string { return []string{"-url=" + u, "CODE", "--yes"} },
+	for name, args := range map[string]func(url, key string) []string{
+		"flags first": func(u, k string) []string { return []string{"-yes", "-url", u, "-key", k, "CODE"} },
+		"code first":  func(u, k string) []string { return []string{"CODE", "-url", u, "-key", k, "-yes"} },
+		"in between":  func(u, k string) []string { return []string{"-url=" + u, "CODE", "-key=" + k, "--yes"} },
 	} {
 		dir, cp := freshMac(t)
 		var out bytes.Buffer
-		if err := run(context.Background(), append([]string{"enroll"}, args(cp.url)...), console{in: strings.NewReader(""), out: &out}); err != nil || !isEnrolled(t, dir) {
+		if err := run(context.Background(), append([]string{"enroll"}, args(cp.url, cp.pin())...), console{in: strings.NewReader(""), out: &out}); err != nil || !isEnrolled(t, dir) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -141,7 +151,7 @@ func TestEnrollFlags(t *testing.T) {
 func TestWithoutATerminalNothingIsSent(t *testing.T) {
 	dir, cp := freshMac(t)
 	nobody := console{in: strings.NewReader("y\n"), out: &bytes.Buffer{}}
-	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, nobody); err == nil || !strings.Contains(err.Error(), "-yes") {
+	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "-key", cp.pin(), "CODE"}, nobody); err == nil || !strings.Contains(err.Error(), "-yes") {
 		t.Errorf("enroll: %v", err)
 	}
 	if cp.called() != "" {
@@ -156,9 +166,9 @@ func TestWithoutATerminalNothingIsSent(t *testing.T) {
 	}
 }
 
-func connect(t *testing.T, dir config.Dir, cp *controlPlane) {
+func connect(t *testing.T, dir config.Dir, cp *fakeControlPlane) {
 	t.Helper()
-	if _, err := uplink.Enroll(context.Background(), dir, cp.url, "CODE", "test"); err != nil {
+	if _, err := uplink.Enroll(context.Background(), dir, cp.url, cp.pin(), "CODE", "test"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -314,11 +324,11 @@ func TestUnenrollWhenACopyCannotBeRuledOut(t *testing.T) {
 func TestEndOfInputSuggestsYes(t *testing.T) {
 	_, cp := freshMac(t)
 	c, _ := typing("")
-	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, c); err == nil || !strings.Contains(err.Error(), "-yes") {
+	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "-key", cp.pin(), "CODE"}, c); err == nil || !strings.Contains(err.Error(), "-yes") {
 		t.Errorf("%v", err)
 	}
 	c, _ = typing("n\n")
-	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, c); err == nil || strings.Contains(err.Error(), "-yes") {
+	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "-key", cp.pin(), "CODE"}, c); err == nil || strings.Contains(err.Error(), "-yes") {
 		t.Errorf("after a no: %v", err)
 	}
 }
@@ -400,7 +410,7 @@ func TestEnrollSaysWhatHappensNext(t *testing.T) {
 			want, not = "The runner is running and connects by itself within a few seconds. Check with: factory runner status", want
 		}
 		c, out := typing("")
-		if err := run(context.Background(), []string{"enroll", "-yes", "-url", cp.url, "CODE"}, c); err != nil {
+		if err := run(context.Background(), []string{"enroll", "-yes", "-url", cp.url, "-key", cp.pin(), "CODE"}, c); err != nil {
 			t.Fatal(err)
 		}
 		if has(t, out.String(), want); strings.Contains(out.String(), not) {
@@ -481,7 +491,7 @@ func TestPausedTaskSaysWhy(t *testing.T) {
 func TestStatusSaysTasksArePaused(t *testing.T) {
 	dir, cp := freshMac(t)
 	c, _ := typing("")
-	if err := run(context.Background(), []string{"enroll", "-yes", "-url", cp.url, "CODE"}, c); err != nil {
+	if err := run(context.Background(), []string{"enroll", "-yes", "-url", cp.url, "-key", cp.pin(), "CODE"}, c); err != nil {
 		t.Fatal(err)
 	}
 	id, err := uplink.Load(dir)

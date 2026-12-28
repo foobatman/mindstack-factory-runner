@@ -62,7 +62,7 @@ func TestRevocationIsRemembered(t *testing.T) {
 	time.Sleep(30 * time.Millisecond)
 	for _, running := range []bool{true, false} {
 		got := described(t, dir, running, time.Now())
-		for _, want := range []string{"disconnected", clockTime(time.Now(), time.Now())[:2], "revoked", "r1", url, "factory runner enroll -url " + url} {
+		for _, want := range []string{"disconnected", clockTime(time.Now(), time.Now())[:2], "revoked", "r1", url, "factory runner enroll command that comes with it"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("no %q in %q", want, got)
 			}
@@ -75,7 +75,7 @@ func TestRevocationIsRemembered(t *testing.T) {
 	s.mu.Lock()
 	s.revoked = false
 	s.mu.Unlock()
-	if _, err := Enroll(context.Background(), dir, url, "good-code", "test"); err != nil {
+	if _, err := Enroll(context.Background(), dir, url, s.pin(), "good-code", "test"); err != nil {
 		t.Fatal(err)
 	}
 	if got := described(t, dir, true, time.Now()); strings.Contains(got, "disconnected") {
@@ -347,7 +347,7 @@ func TestEnrollingIsNoticedSoon(t *testing.T) {
 	o.poll = 300 * time.Millisecond
 	linked(t, o)
 	time.Sleep(50 * time.Millisecond) // it has looked once
-	if _, err := Enroll(context.Background(), dir, url, "good-code", "test"); err != nil {
+	if _, err := Enroll(context.Background(), dir, url, s.pin(), "good-code", "test"); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()

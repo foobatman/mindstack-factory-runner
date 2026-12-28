@@ -3,9 +3,15 @@
 
 VERSION ?= dev
 
+# The control plane that this build connects to when "enroll" is not told another:
+# its address, and its key as "factory control-plane enroll-code" prints it. Both
+# are public. Without them, enroll needs -url and -key.
+CONTROL_PLANE_URL ?=
+CONTROL_PLANE_KEY ?=
+
 # Makes ./factory-runner, and ./factory so that "./factory runner ..." works here.
 build:
-	go build -trimpath -ldflags "-X main.version=$(VERSION)" -o factory-runner ./cmd/factory-runner
+	go build -trimpath -ldflags "-X main.version=$(VERSION) -X main.builtinURL=$(CONTROL_PLANE_URL) -X main.builtinPin=$(CONTROL_PLANE_KEY)" -o factory-runner ./cmd/factory-runner
 	rm -f factory && cp packaging/factory factory
 
 # Packs the binary for this machine into dist/, with a checksum.
