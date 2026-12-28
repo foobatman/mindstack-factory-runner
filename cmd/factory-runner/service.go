@@ -219,7 +219,7 @@ func setupSteps(ctx context.Context, dir config.Dir) (running bool, err error) {
 	fmt.Println("approved:", strings.Join(cfg.Repos, ", "))
 
 	step("GitHub token")
-	github, err := dir.Secret(runner.GitHubToken)
+	github, err := runner.TokenFor(dir, cfg.Repos[0])
 	if err != nil {
 		return running, err
 	}

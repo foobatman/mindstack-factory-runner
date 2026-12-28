@@ -23,12 +23,16 @@ const (
 	vmPrefix = "mf-"
 	// ClaudeToken and GitHubToken are the names of the stored secrets.
 	ClaudeToken = "claude-token"
-	// GitHubToken is used when a command brings no token of its own.
+	// GitHubToken is used when a command brings no token of its own and the
+	// repository has none either: see TokenFor.
 	GitHubToken = "github-token"
 
 	maxLine       = 4 << 20
 	maxTraceBytes = 200 << 20
-	maxEventText  = 8000
+	// maxProgress is how many progress events one turn may report. Real turns
+	// stay far below it, but any program in the guest can print more.
+	maxProgress  = 2000
+	maxEventText = 8000
 )
 
 func vmName(id string) string     { return vmPrefix + id }
@@ -99,7 +103,7 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 		return
 	}
 	if github == "" {
-		if github, err = m.Dir.Secret(GitHubToken); err != nil {
+		if github, err = TokenFor(m.Dir, t.Repo); err != nil {
 			fail(err)
 			return
 		}
@@ -382,7 +386,7 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 		defer close(read)
 		sc := bufio.NewScanner(pr)
 		sc.Buffer(make([]byte, 64<<10), maxLine)
-		size, seen := 0, false
+		size, seen, shown := 0, false, 0
 		for sc.Scan() {
 			raw := sc.Text()
 			leaked = leaked || red.Leaked(raw)
@@ -398,7 +402,12 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 			if progress != "" {
 				m.mu.Lock()
 				if live := m.tasks[t.ID]; live != nil && !r.stopped {
-					m.emitLocked(live, protocol.Event{Type: protocol.EventProgress, Text: red.String(progress)})
+					if shown++; shown <= maxProgress {
+						m.emitLocked(live, protocol.Event{Type: protocol.EventProgress, Text: red.String(progress)})
+					} else if shown == maxProgress+1 {
+						m.emitLocked(live, protocol.Event{Type: protocol.EventWarning,
+							Text: fmt.Sprintf("this turn has reported %d steps; the rest of its progress is kept on the Mac only", maxProgress)})
+					}
 				}
 				m.mu.Unlock()
 			}
