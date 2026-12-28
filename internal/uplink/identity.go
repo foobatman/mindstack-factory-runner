@@ -257,7 +257,7 @@ func challenge(ctx context.Context, base, pin string) ([]byte, error) {
 	req.Header.Set("Content-Type", "application/json")
 	var out protocol.HelloResponse
 	_, err = do(httpClient(), req, &out)
-	if e := (*statusError)(nil); errors.As(err, &e) && e.status == http.StatusNotFound {
+	if refusal(err) == protocol.CodeBadRequest { // it knows no such call
 		return nil, fmt.Errorf("%s cannot prove who it is: update the control plane first", base)
 	}
 	if err != nil {

@@ -43,7 +43,9 @@ func TestNoCodeForAnotherServer(t *testing.T) {
 				json.NewEncoder(w).Encode(proof(s.key, here(r), strings.Repeat("0", 32)))
 			}
 		}, "not the control plane"},
-		"an older control plane": {func(*server) http.HandlerFunc { return http.NotFound }, "update the control plane"},
+		"an older control plane": {func(*server) http.HandlerFunc {
+			return func(w http.ResponseWriter, _ *http.Request) { refuse(w, protocol.CodeBadRequest) }
+		}, "update the control plane"},
 		"something else": {func(*server) http.HandlerFunc {
 			return func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("<html>")) }
 		}, "code was not sent"},
