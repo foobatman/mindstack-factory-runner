@@ -103,7 +103,8 @@ decoded strictly, everything else leniently.
   code of `repo add` and under the same file lock (`config.Dir.ApproveRepo`), so no
   change made at the same moment is lost. The control plane sends it before a `start`,
   once the owner has approved there. It names that task only for the sender's sake: the
-  Mac need not have it, and no task is touched. Applying it again does nothing. It is
+  Mac need not have it, and no task is touched. Applying it again does nothing
+  while the repository is on the list. It is
   taken from the link only, where it is signed and numbered like every command, and not
   from the spool. The log names the repository; the notification has fixed text and
   does not. So the control plane decides which repositories tasks may use, within what
