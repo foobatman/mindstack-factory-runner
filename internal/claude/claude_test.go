@@ -98,8 +98,8 @@ func TestAnswers(t *testing.T) {
 	}
 }
 
-// The first sign that Claude has taken the owner's answer.
-func TestPastAnswer(t *testing.T) {
+// The first sign that Claude has taken the prompt or the owner's answer.
+func TestBegun(t *testing.T) {
 	for in, want := range map[string]bool{
 		`{"type":"system","subtype":"init"}`: false,
 		`{"type":"attachment"}`:              false,
@@ -113,8 +113,8 @@ func TestPastAnswer(t *testing.T) {
 	} {
 		var turn Turn
 		turn.Parse([]byte(in))
-		if turn.PastAnswer != want {
-			t.Errorf("%s: %v, want %v", in, turn.PastAnswer, want)
+		if turn.Begun != want {
+			t.Errorf("%s: %v, want %v", in, turn.Begun, want)
 		}
 	}
 }
@@ -136,5 +136,23 @@ func TestContinuePromptKeepsAnswersToTheirQuestions(t *testing.T) {
 	}
 	if strings.Contains(got, "last question") {
 		t.Errorf("the last question may be another one: %s", got)
+	}
+}
+
+// Claude Code records an interrupted step as refused by the user, with an order
+// to stop. The prompt has to undo that without having anything done twice.
+func TestResumePrompt(t *testing.T) {
+	got := ResumePrompt("")
+	for _, want := range []string{"Continue where you left off", "do not repeat", "check its state", "only because of the interruption",
+		"has NOT been answered", "AskUserQuestion"} {
+		if !strings.Contains(strings.ReplaceAll(got, "\n", " "), want) {
+			t.Errorf("no %q in: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "request you were working on") {
+		t.Errorf("speaks of a request that is not there: %s", got)
+	}
+	if quoted := ResumePrompt("fix the bug"); !strings.HasPrefix(quoted, got) || !strings.HasSuffix(quoted, "do not start it again.\n\nfix the bug") {
+		t.Errorf("%s", quoted)
 	}
 }

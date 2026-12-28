@@ -49,7 +49,9 @@ decoded strictly, everything else leniently.
   turns; the input goes back to the queue without using an attempt, and none of
   them starts before a sync succeeds. That holds after a restart too. Waiting
   questions stay open and local tasks are not touched. The clock is Go's
-  monotonic one, which stands still while the Mac sleeps. The runner gives up a
+  monotonic one, which stands still while the Mac sleeps. A paused task's state
+  stays "queued"; `paused` in its file is only for `status` and `task list`, which
+  ignore it when no runner is up. The runner gives up a
   held sync when its report changes, which does not renew the lease, so once a
   third of the lease has gone by it lets one complete. A call times out after 30
   seconds, so that one lost reply does not cause a pause. A lease under 60 seconds
@@ -68,11 +70,51 @@ decoded strictly, everything else leniently.
   aside for longer each time (up to a minute) while the others go on.
 - **Enrollments.** A task remembers the runner ID of the enrollment that sent
   it. Only that enrollment's control plane hears about it or can act on it.
+- **Status file.** `factory runner status` is another process, so the link keeps
+  `logs/control-plane-status.json` for it: the last accepted call, the current
+  trouble and its start, and the clock difference. It is written when one of these
+  changes in a way people would notice, and otherwise after each accepted call, but
+  at most every 5 seconds.
+  Nothing is decided by it, and a missing or damaged one is ignored. A starting
+  runner clears what an earlier one saw. "Connected" needs a running runner, a
+  sync that succeeded and a contact in the last 90 seconds. The runner's own kinds
+  of trouble are kept apart from the control plane's error codes, so no code can
+  pass for one. If an older runner is up and there is no file, `status` says that
+  the state is not known. It is in `logs/` so that it still works if `config/`
+  cannot be written to. If the last contact is old but no trouble was recorded, the
+  clock went forward (set, or the Mac slept) or the runner is stuck: `status` cannot
+  tell which, so it says that and when to look again.
+- **Noticing an enrollment.** A runner without a connection looks every 2 seconds
+  whether the identity file has changed, and reads it only then or every 20 seconds.
+- **Texts that travel.** Refusals and events are read at the control plane as well
+  as here, so they say "the Mac", never "this Mac" or "you".
+- **Clock.** The runner compares the time it receives a reply, refusals included,
+  with the reply's `Date` header. The round trip is not halved out: a held call is
+  answered long after it was sent, and `Date` is the time of the answer. A call
+  during which the Mac slept or its clock was set is not used. The runner only
+  shows this (from 30 seconds) and logs it once per change. The control plane
+  measures the difference itself, from the time on each request, and decides by it:
+  it refuses requests beyond `protocol.MaxClockSkew` (5 minutes), and holds back
+  new tasks from 170 seconds either way. Commands would be of no use then: they
+  live 3 minutes, and the verifier refuses more than 6. The text uses a constant
+  for that (`newWorkStops`), since the protocol does not carry it. While the clock
+  is the trouble, `status` gives no times from before, which would be wrong.
 - A command from the control plane cannot touch a task started on this Mac, and
   such tasks are never reported to it.
 - A revoked runner stops the control plane's tasks and forgets it. So does
   `factory runner unenroll`, after asking the control plane to revoke it: a running runner stops those tasks, and one that
-  was not running stops them when it next starts.
+  was not running stops them when it next starts. After a revocation the status
+  file outlives the enrollment, so that `status` keeps saying when and why, until
+  the next `enroll` or `unenroll`. The owner gets a notification with fixed text,
+  as when another runner takes over. `unenroll` leaves a short-lived note first
+  (`config/control-plane-unenrolling.json`), so a runner that hears of the
+  revocation before it does not report it as news.
+  The status file is written before the identity is removed. If that fails, it is
+  logged and tried 4 times, a second apart, and then the identity is removed all
+  the same. If the identity cannot be removed, the runner does not connect with it
+  again; it alerts once and tries to remove it every 20 seconds. The identity goes
+  first: if only the other files cannot be deleted, the log names them and nothing
+  tries again, because they are of no use without it.
 
 The control plane gets the text in events: Claude's progress lines, questions
 and results. Conversations and traces stay on the Mac.
@@ -98,9 +140,43 @@ One run, in `internal/runner/execute.go`:
 4. Copy the conversation out, then destroy the microVM.
 
 The input of a turn is saved with the task until the turn's result is recorded,
-so a runner that dies mid-turn runs it again. An answer is the exception: see
-below. A turn that finishes or asks a question just as the runner shuts down is
-recorded as usual and not run again.
+so a runner that dies mid-turn runs it again. A turn that finishes or asks a
+question just as the runner shuts down is recorded as usual and not run again.
+
+### Going on after an interruption
+
+A turn can be cut short by a pause, a shutdown, a crash or a failed attempt. Its
+input goes back to the front of the queue, and follow-ups stay separate behind it.
+What Claude is then sent depends on how far it had got (`Input.resume`). Answers
+have rules of their own: see Questions.
+
+- **Claude had begun** (a reply or a tool result was seen; Claude Code's own
+  messages do not count): a prompt to continue (`claude.ResumePrompt`). The
+  conversation holds the request already, and sent again it reads as a new one, so
+  Claude would start over. That it had begun, and the session ID, are saved the
+  moment they are known, so this holds after a crash.
+- **It had not:** the request as it was.
+- **It had begun but was killed** before a result: Claude Code saves the
+  conversation a moment after its output, so the prompt to continue also quotes the
+  request, in case it is missing. If the whole conversation is missing ("No
+  conversation found"), the request starts again in a new one, with a warning and
+  without using an attempt.
+
+When interrupted, Claude Code 2.1.358 keeps the turn so far, but records the step
+that was running as refused by the user, with an order to stop and wait. So the
+prompt says that this was only the interruption, that the step may have taken
+effect in part and its state must be checked, and that what was installed or
+started is gone, because the microVM is new.
+
+A new conversation is given the input at hand only. That is enough while it is the
+task's first request. Once a turn has finished or an input was dropped (by a stop,
+or because the attempts ran out), it may be just "retry". Then the prompt starts
+with a note (`claude.LostPrompt`): an earlier conversation was lost, work may exist
+in `/task/work/repo`, and Claude should ask if the request is not clear. The warning
+to the owner says that Claude no longer remembers what was said earlier. The task
+file records which it is (`first`); a file from an older version does not, and
+counts as the second case if a turn has run. The task's cost goes on from what the
+lost conversation cost.
 
 ## Questions
 

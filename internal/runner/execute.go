@@ -92,7 +92,7 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 
 	token, err := m.Dir.Secret(ClaudeToken)
 	if err == nil && token == "" {
-		err = errors.New("no Claude sign-in: run factory runner login")
+		err = errors.New("no Claude sign-in on the Mac: run factory runner login on it, then send the task a message to retry")
 	}
 	if err != nil {
 		fail(err)
@@ -190,20 +190,22 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 	if turn.SessionID != "" {
 		t.SessionID = turn.SessionID
 	}
-	requeue := func() { t.Pending = append([]Input{in.resume(turn)}, t.Pending...) }
+	killed := turn.Outcome == "" // noted now, because an error becomes an outcome below
+	requeue := func() { t.Pending = append([]Input{in.resume(turn, killed)}, t.Pending...) }
 	if r.stopped {
 		return false
 	}
 	// The runner is shutting down. A turn that got to its result all the same is
 	// recorded below: running it again would repeat it, or send a prompt over
 	// the question it has just asked. The caller starts nothing more.
-	if finished := err == nil && (turn.Outcome == claude.Done || turn.Outcome == claude.Asked); ctx.Err() != nil && !finished {
+	if finished := err == nil && (turn.Outcome == claude.Done || turn.Outcome == claude.Asked); m.ctx.Err() != nil && !finished {
 		requeue()
 		m.queueLocked(t)
 		return false
 	}
-	cost := max(0, turn.CostUSD-t.CostUSD)
-	t.CostUSD = max(t.CostUSD, turn.CostUSD)
+	total := t.CostBefore + turn.CostUSD
+	cost := max(0, total-t.CostUSD)
+	t.CostUSD = max(t.CostUSD, total)
 	// Interrupted for want of a lease, which is not the task's fault. A turn that
 	// got to its result all the same is not run again.
 	if r.paused && (err != nil || turn.Outcome == claude.Failed) {
@@ -217,6 +219,20 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 		requeue()
 		return true
 	}
+	// Nothing was run, so it is no attempt. A new conversation is begun, so this
+	// happens once. An answer is of no use without its question, so that fails.
+	if errors.Is(err, errConversationLost) && in.QuestionID == "" {
+		t.SessionID, in.Begun, in.Killed = "", false, false
+		t.CostBefore = t.CostUSD
+		t.Pending = append([]Input{in}, t.Pending...)
+		text := "Claude's conversation was not saved when it was cut off, so this request starts again in a new one"
+		if !t.First {
+			text = "Claude's conversation was lost, so Claude no longer remembers what was said earlier in this task. " +
+				"It goes on in a new one with this message only, and is told to check the work that is there"
+		}
+		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: text})
+		return true
+	}
 	if turn.Denials > 0 {
 		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: fmt.Sprintf("%d actions were refused", turn.Denials)})
 	}
@@ -225,11 +241,11 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 	}
 	switch turn.Outcome {
 	case claude.Done:
-		t.Attempts = 0
+		t.Attempts, t.First = 0, false
 		m.emitLocked(t, protocol.Event{Type: protocol.EventResult, Text: turn.Text, CostUSD: cost})
 		return true
 	case claude.Asked:
-		t.Attempts = 0
+		t.Attempts, t.First = 0, false
 		t.Question = &Question{ID: turn.QuestionID, Questions: turn.Questions, Asked: time.Now()}
 		m.emitLocked(t, protocol.Event{Type: protocol.EventQuestion, QuestionID: turn.QuestionID, Questions: turn.Questions})
 		if m.Asked != nil {
@@ -252,7 +268,7 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 		return false
 	case claude.AuthError:
 		requeue()
-		m.failLocked(t, "Claude sign-in was refused: run factory runner login, then send a message to retry")
+		m.failLocked(t, "the Mac's Claude sign-in was refused: run factory runner login on it, then send the task a message to retry")
 		return false
 	default:
 		t.Attempts++
@@ -261,7 +277,7 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 			m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: "attempt failed, retrying: " + turn.Text})
 			m.queueLocked(t)
 		} else {
-			t.Pending = nil
+			t.Pending, t.First = nil, false
 			m.failLocked(t, turn.Text)
 		}
 		return false
@@ -294,6 +310,27 @@ func (m *Manager) waitLocked(ctx context.Context, r *run, t *Task) bool {
 // errAnswerTaken means Claude had already taken the answer it was sent.
 var errAnswerTaken = errors.New("Claude has already taken this answer")
 
+// errConversationLost means there was no conversation to resume.
+var errConversationLost = errors.New("Claude's conversation was not saved, so it cannot be resumed")
+
+// begun saves that Claude has begun on the input under way, and in which
+// conversation: after a crash nothing else says so.
+func (m *Manager) begun(id string, r *run, session string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.tasks[id]
+	if t == nil || t.Current == nil || t.Current.QuestionID != "" || r.stopped {
+		return
+	}
+	in := *t.Current // a copy, because others may hold the old one
+	in.Begun = true
+	t.Current = &in
+	if session != "" {
+		t.SessionID = session
+	}
+	m.saveLocked(t)
+}
+
 // turn runs one claude -p process.
 func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in Input, token string, red *redact.Redactor) (*claude.Turn, error) {
 	turn := &claude.Turn{}
@@ -310,8 +347,18 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 	var stdin []byte
 	switch {
 	case in.answer(): // a resume with no prompt completes the paused tool call
+	case in.Begun && t.SessionID != "":
+		request := ""
+		if in.Killed {
+			request = claude.Prompt(in.Text, in.Context)
+		}
+		stdin = []byte(claude.ResumePrompt(request))
 	case t.SessionID == "":
-		stdin = []byte(claude.FirstPrompt(t.Repo, t.Branch, in.Text, in.Context))
+		prompt := claude.FirstPrompt(t.Repo, t.Branch, in.Text, in.Context)
+		if !t.First && t.Attempt > 1 { // before the first turn there was nothing to lose
+			prompt = claude.LostPrompt(prompt)
+		}
+		stdin = []byte(prompt)
 	default:
 		stdin = []byte(claude.Prompt(in.Text, in.Context))
 	}
@@ -343,7 +390,11 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 			if size += len(clean); size <= maxTraceBytes {
 				fmt.Fprintln(trace, clean)
 			}
+			before := turn.Begun
 			progress := turn.Parse([]byte(raw))
+			if turn.Begun && !before {
+				m.begun(t.ID, r, turn.SessionID)
+			}
 			if progress != "" {
 				m.mu.Lock()
 				if live := m.tasks[t.ID]; live != nil && !r.stopped {
@@ -405,9 +456,13 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 	if leaked {
 		m.mu.Lock()
 		if live := m.tasks[t.ID]; live != nil {
-			m.emitLocked(live, protocol.Event{Type: protocol.EventWarning, Text: "A sign-in token appeared in Claude's output. Stop the runner and follow the leaked sign-in steps in the README."})
+			m.emitLocked(live, protocol.Event{Type: protocol.EventWarning, Text: "A sign-in token appeared in Claude's output. Stop the runner on the Mac and follow the leaked sign-in steps in its README."})
 		}
 		m.mu.Unlock()
+	}
+	// This comes with a failed result, which does not give the reason.
+	if t.SessionID != "" && !turn.Begun && turn.Outcome != claude.Done && claude.ConversationLost(string(stderr)) {
+		return turn, errConversationLost
 	}
 	if turn.Outcome != "" {
 		return turn, nil
@@ -416,7 +471,7 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 		return turn, fmt.Errorf("run passed its %s limit", m.RunLength)
 	}
 	if in.answer() && claude.AnswerTaken(string(stderr)) {
-		turn.PastAnswer = true
+		turn.Begun = true
 		return turn, errAnswerTaken
 	}
 	return turn, fmt.Errorf("claude ended without a result (exit %d, %v): %s", code, execErr, red.String(string(stderr)))
@@ -501,6 +556,7 @@ func (m *Manager) saveLocked(t *Task) error {
 	if m.tasks[t.ID] != t {
 		return nil
 	}
+	t.Paused = t.State == Queued && m.pausedLocked(t)
 	err := config.WriteJSON(m.Dir.Path("tasks", t.ID+".json"), t)
 	if err != nil {
 		m.Log.Error("saving task", "task", t.ID, "error", err)

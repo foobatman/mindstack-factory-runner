@@ -68,6 +68,7 @@ func (m *Manager) Renew(sent time.Time, length time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.leaseEnd = sent.Add(length)
+	m.showPausedLocked()
 	m.scheduleLocked()
 }
 
@@ -88,8 +89,18 @@ func (m *Manager) pauseLocked() {
 		r.paused = true
 		r.interrupt()
 		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning,
-			Text: "paused: this Mac has lost touch with the control plane. It goes on when they are connected again"})
+			Text: "paused: the Mac lost touch with the control plane. The task goes on once they are connected again"})
 		m.saveLocked(t)
+	}
+}
+
+// showPausedLocked saves the queued tasks for which a pause has begun or ended:
+// "status" and "task list" read it from the task files. The caller holds m.mu.
+func (m *Manager) showPausedLocked() {
+	for _, t := range m.tasks {
+		if t.State == Queued && t.Paused != m.pausedLocked(t) {
+			m.saveLocked(t)
+		}
 	}
 }
 

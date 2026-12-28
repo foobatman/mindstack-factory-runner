@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
 	"slices"
 	"time"
 
@@ -39,11 +40,17 @@ type Options struct {
 	Version string
 	// SignedIn reports whether a Claude sign-in is saved.
 	SignedIn func() bool
+	// Alert, if set, is called when the owner should be told that this Mac is
+	// not connected any more and will not reconnect by itself.
+	Alert func(Alert)
 
 	poll     time.Duration // how often to look for local changes
 	timeout  time.Duration // longest one call may take
 	backoff  time.Duration // first wait after an error
 	minLease time.Duration // shortest lease the server can ask for
+	// statusEvery is how often at most the status file is written if only times change.
+	statusEvery time.Duration
+	forget      func(config.Dir) error // removes the identity
 }
 
 // state is what must survive a restart: the last command applied, so it cannot
@@ -106,11 +113,24 @@ func Run(ctx context.Context, o Options) {
 	if o.minLease == 0 {
 		o.minLease = shortestLease
 	}
+	if o.statusEvery == 0 {
+		o.statusEvery = defaultStatusEvery
+	}
+	if o.forget == nil {
+		o.forget = forget
+	}
+	Starting(o.Dir)
 	b := make([]byte, 16)
 	rand.Read(b)
 	instance := hex.EncodeToString(b)
-	superseded, copied := "", "" // the runner ids this was found of
+	superseded, copied, revoked := "", "", "" // the runner ids this was found of
 	for ctx.Err() == nil {
+		seen := identityTime(o.Dir) // before it is read, so no change is missed
+		rest := func() {
+			for i := 0; i < 10 && ctx.Err() == nil && identityTime(o.Dir).Equal(seen); i++ {
+				sleep(ctx, o.poll)
+			}
+		}
 		id, err := Load(o.Dir)
 		if err != nil {
 			o.Log.Warn("reading the control plane settings", "error", err)
@@ -125,7 +145,7 @@ func Run(ctx context.Context, o Options) {
 			o.Tasks.StopOthers(current, "this Mac is no longer enrolled with the control plane that sent it")
 		}
 		if id == nil {
-			sleep(ctx, 10*o.poll)
+			rest()
 			continue
 		}
 		if id.Copied() {
@@ -134,24 +154,46 @@ func Run(ctx context.Context, o Options) {
 				o.Log.Error(CopiedProblem)
 			}
 			o.Tasks.StopRemote(id.RunnerID, "the runner's folder was copied from another Mac")
-			sleep(ctx, 10*o.poll)
+			rest()
 			continue
 		}
 		if superseded == id.RunnerID {
-			sleep(ctx, 10*o.poll)
+			rest()
+			continue
+		}
+		if revoked == id.RunnerID {
+			// Its identity could not be removed, which was logged and told.
+			if o.forget(o.Dir) == nil {
+				o.Log.Info("removed the control plane settings")
+			}
+			rest()
 			continue
 		}
 		l, err := newLink(o, id, instance)
 		if err != nil {
 			o.Log.Warn("control plane settings", "error", err)
-			sleep(ctx, 10*o.poll)
+			newRecorder(o, id.RunnerID).trouble(troubleLocal, "", err.Error())
+			rest()
 			continue
 		}
 		o.Log.Info("connecting to the control plane", "url", id.URL, "runner", id.RunnerID)
-		if errors.Is(l.run(ctx), errDuplicate) {
+		switch err := l.run(ctx); {
+		case errors.Is(err, errDuplicate):
 			superseded = id.RunnerID
+		case errors.Is(err, errRevoked):
+			revoked = id.RunnerID
 		}
 	}
+}
+
+// identityTime is when this Mac was enrolled last, or zero if it is not enrolled.
+// It is cheap enough to ask for at every poll.
+func identityTime(dir config.Dir) time.Time {
+	st, err := os.Stat(identityPath(dir))
+	if err != nil {
+		return time.Time{}
+	}
+	return st.ModTime()
 }
 
 func sleep(ctx context.Context, d time.Duration) {
@@ -172,6 +214,7 @@ type link struct {
 	lease    time.Duration
 	raised   bool      // the server asked for too short a lease, which was logged
 	synced   time.Time // when the last completed sync was sent; at first, now
+	record   *recorder
 }
 
 func newLink(o Options, id *Identity, instance string) (*link, error) {
@@ -187,6 +230,7 @@ func newLink(o Options, id *Identity, instance string) (*link, error) {
 		return nil, err
 	}
 	l := &link{Options: o, id: id, key: key, client: httpClient(), instance: instance, lease: protocol.LeaseLength, synced: time.Now(),
+		record:   newRecorder(o, id.RunnerID),
 		verifier: &protocol.Verifier{RunnerID: id.RunnerID, Key: control}}
 	err = config.ReadJSON(statePath(o.Dir), &l.state)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -216,7 +260,8 @@ func (l *link) current() bool {
 }
 
 // run syncs and sends events until the identity changes, another runner takes
-// over (errDuplicate) or ctx ends.
+// over (errDuplicate) or ctx ends. It returns errRevoked if the control plane
+// ended the enrollment but the identity could not be removed.
 func (l *link) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -236,38 +281,61 @@ func (l *link) run(ctx context.Context) error {
 				l.Log.Info("connected to the control plane again")
 			}
 			wait, last = l.backoff, ""
+			l.record.connected()
 		case ctx.Err() != nil, errors.Is(err, errOutdated):
 		case errors.Is(err, errDuplicate):
 			l.Log.Error(DuplicateProblem)
-			l.Tasks.StopRemote(l.id.RunnerID, "another runner took over this Mac's connection")
+			l.Tasks.StopRemote(l.id.RunnerID, "another runner took over the Mac's connection")
 			if l.current() {
 				l.state.Duplicate = true
 				if err := l.save(); err != nil {
 					l.Log.Error("saving the control plane state", "error", err)
+					l.record.trouble(troubleDuplicate, "", "")
 				}
+				l.alert(AlertDuplicate)
 			}
 			return errDuplicate
 		case errors.Is(err, errRevoked):
 			l.Log.Warn("the control plane revoked this runner; stopping its tasks. Enroll again to reconnect")
 			l.Tasks.StopRemote(l.id.RunnerID, "this runner was revoked")
+			// Read first: unenroll removes the identity before its note.
+			asked := unenrolling(l.Dir, l.id.RunnerID)
 			// The answer may be late: this Mac may have been enrolled again
 			// while the request was on its way, and that must be kept.
 			if !l.current() {
 				return nil
 			}
-			if err := Remove(l.Dir); err != nil {
-				l.Log.Error("removing the control plane settings", "error", err)
+			if !asked {
+				l.recordDisconnected(ctx)
+				// That may have taken a while. If the runner is stopping, the
+				// identity stays, so that the next one hears of this again.
+				if ctx.Err() != nil || !l.current() {
+					return nil
+				}
 			}
-			return nil
+			err := l.forget(l.Dir)
+			if id, unread := Load(l.Dir); err != nil && id == nil && unread == nil {
+				l.Log.Warn("disconnected, but some old control plane files are left: delete them by hand", "error", err)
+				err = nil
+			}
+			if err != nil {
+				l.Log.Error("removing the control plane settings; the runner keeps trying", "error", err)
+				err = errRevoked
+			}
+			if !asked {
+				l.alert(AlertRevoked)
+			}
+			return err
 		default:
 			if err.Error() != last {
 				last = err.Error()
 				if refusal(err) == protocol.CodeClockSkew {
-					l.Log.Error(clockProblem, "error", last)
+					l.Log.Error("this Mac's clock is wrong; "+setClock, "error", last)
 				} else {
 					l.Log.Warn("control plane", "error", last)
 				}
 			}
+			l.recordTrouble(err)
 			sleep(ctx, wait)
 			wait = min(2*wait, 30*l.backoff)
 		}
@@ -275,11 +343,62 @@ func (l *link) run(ctx context.Context) error {
 	return nil
 }
 
+// recordTries is how often a disconnection is written down before the identity,
+// the only other trace of the enrollment, is removed all the same.
+const recordTries = 4
+
+// recordDisconnected saves for "status" that the control plane ended the
+// enrollment.
+func (l *link) recordDisconnected(ctx context.Context) {
+	for try := 1; ; try++ {
+		err := l.record.disconnected(l.id.URL)
+		if err == nil {
+			return
+		}
+		l.Log.Error("recording that the control plane disconnected this Mac", "error", err, "try", try, "of", recordTries)
+		if try == recordTries {
+			return
+		}
+		sleep(ctx, l.backoff)
+		if ctx.Err() != nil || !l.current() {
+			return
+		}
+	}
+}
+
+func (l *link) alert(a Alert) {
+	if l.Alert != nil {
+		l.Alert(a)
+	}
+}
+
+func (l *link) recordTrouble(err error) {
+	var local *localError
+	var answer *statusError
+	switch {
+	case errors.As(err, &answer) && answer.refused != nil:
+		l.record.trouble(troubleRefused, string(answer.refused.Code), answer.refused.Message)
+	case errors.Is(err, protocol.ErrNotCurrent):
+		l.record.trouble(troubleNotCurrent, "", err.Error())
+	case errors.As(err, &local):
+		l.record.trouble(troubleLocal, "", err.Error())
+	default:
+		l.record.trouble(troubleUnreachable, "", reason(err))
+	}
+}
+
+// localError is a sync that the control plane answered but this Mac could not
+// finish.
+type localError struct{ error }
+
+func (e *localError) Unwrap() error { return e.error }
+
 // post sends one signed request.
 func (l *link) post(ctx context.Context, path string, in, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, l.timeout)
 	defer cancel()
-	err := post(ctx, l.client, l.id.URL, l.id.RunnerID, l.key, path, in, out)
+	clock, err := post(ctx, l.client, l.id.URL, l.id.RunnerID, l.key, path, in, out)
+	l.record.replied(clock, err == nil)
 	switch refusal(err) {
 	case protocol.CodeRevoked:
 		return errRevoked
@@ -362,11 +481,11 @@ func (l *link) sync(ctx context.Context) error {
 	defer l.Tasks.Renew(start, l.lease)
 	l.state.Acks = l.state.Acks[len(acks):]
 	if err := l.save(); err != nil {
-		return err
+		return &localError{err}
 	}
 	for i := range out.Commands {
 		if err := l.apply(&out.Commands[i]); err != nil {
-			return err
+			return &localError{err}
 		}
 	}
 	// A server that answers at once with nothing must not be asked in a loop.

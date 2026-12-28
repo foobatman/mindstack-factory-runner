@@ -98,6 +98,7 @@ func New(ctx context.Context, o Options) (*Manager, error) {
 		}
 		// The runner died during a turn, so its input goes round again.
 		if t.Current != nil {
+			t.Current.Killed = t.Current.Begun
 			t.Pending = append([]Input{*t.Current}, t.Pending...)
 			t.Current = nil
 		}
@@ -131,10 +132,10 @@ func (m *Manager) handle(c *protocol.Command, remote bool) error {
 	t := m.tasks[c.TaskID]
 	if t != nil {
 		if remote && !t.Remote {
-			return protocol.Refuse(protocol.AckNotYours, "task %q was started on this Mac", t.ID)
+			return protocol.Refuse(protocol.AckNotYours, "task %q was started on the Mac itself, not by the control plane", t.ID)
 		}
 		if remote && t.RunnerID != c.RunnerID {
-			return protocol.Refuse(protocol.AckNotYours, "task %q belongs to an earlier enrollment of this Mac", t.ID)
+			return protocol.Refuse(protocol.AckNotYours, "task %q belongs to an earlier enrollment of the Mac", t.ID)
 		}
 		if c.ID != "" && slices.Contains(t.Applied, c.ID) {
 			return nil
@@ -207,6 +208,7 @@ func (m *Manager) applyLocked(c *protocol.Command, remote bool) error {
 		return m.answerLocked(t, c.QuestionID, c.Answers)
 	case protocol.Stop:
 		t.State, t.Pending, t.Current, t.Question = Stopped, nil, nil, nil
+		t.First = false
 		m.emitLocked(t, protocol.Event{Type: protocol.EventStopped, Text: c.Reason})
 		if r != nil {
 			r.stopped = true
@@ -250,7 +252,7 @@ func (m *Manager) startLocked(c *protocol.Command, existing *Task, remote bool) 
 	case m.draining:
 		return protocol.Refuse(protocol.AckDraining, "runner is draining")
 	case !cfg.RepoApproved(c.Repo):
-		return protocol.Refuse(protocol.AckRepoNotApproved, "repo %s is not approved on this Mac (factory runner repo add %s)", c.Repo, c.Repo)
+		return protocol.Refuse(protocol.AckRepoNotApproved, "repo %s is not approved on the Mac: run factory runner repo add %s on it, then start the task again", c.Repo, c.Repo)
 	}
 	if _, err := sandbox.NetworkFor(c.Profile); err != nil || c.Profile == "login" {
 		return protocol.Refuse(protocol.AckBadProfile, "network profile %q is not allowed for tasks", c.Profile)
@@ -264,7 +266,7 @@ func (m *Manager) startLocked(c *protocol.Command, existing *Task, remote bool) 
 	if queued >= config.MaxQueued {
 		return protocol.Refuse(protocol.AckQueueFull, "queue is full")
 	}
-	t := &Task{ID: c.TaskID, Repo: c.Repo, Branch: c.Branch, Profile: c.Profile, Created: time.Now(),
+	t := &Task{ID: c.TaskID, Repo: c.Repo, Branch: c.Branch, Profile: c.Profile, Created: time.Now(), First: true,
 		Pending: []Input{{Text: c.Prompt, Context: c.Context}}}
 	t.record(c.ID)
 	// An earlier task with this ID may have left a log. Number on from it and
@@ -347,6 +349,7 @@ func (m *Manager) Tick() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pauseLocked()
+	m.showPausedLocked()
 	m.scheduleLocked()
 }
 

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"runtime"
@@ -53,12 +52,8 @@ func login(ctx context.Context, dir config.Dir) error {
 }
 
 // verify runs the isolation checks in a microVM configured like a task's.
-func verify(ctx context.Context, dir config.Dir, args []string) error {
-	flags := flag.NewFlagSet("verify", flag.ContinueOnError)
-	private := flags.String("repo", "", "a private repo your saved GitHub token can read")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
+// private is a repository that only the saved GitHub token can read, or empty.
+func verify(ctx context.Context, dir config.Dir, private string) error {
 	p, err := msb.Setup(ctx, dir)
 	if err != nil {
 		return err
@@ -71,7 +66,7 @@ func verify(ctx context.Context, dir config.Dir, args []string) error {
 		return err
 	}
 	if github == "" {
-		*private = ""
+		private = ""
 	}
 	network, err := sandbox.NetworkFor("")
 	if err != nil {
@@ -103,7 +98,7 @@ func verify(ctx context.Context, dir config.Dir, args []string) error {
 		return fmt.Errorf("prepare: exit %d %v", code, err)
 	}
 	failed := 0
-	for _, c := range isolation.Checks(canary, github != "", *private) {
+	for _, c := range isolation.Checks(canary, github != "", private) {
 		if err := isolation.Run(ctx, vm, c); err != nil {
 			failed++
 			fmt.Printf("FAIL %s\n%s\n", c.Name, plain(err.Error()))

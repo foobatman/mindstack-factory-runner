@@ -261,3 +261,46 @@ func TestRestartedRunnerWaitsForASync(t *testing.T) {
 	next.Renew(time.Now(), time.Minute)
 	wait(t, next, "t1", Idle)
 }
+
+// Other processes read the task files, so those must say that a task is paused.
+func TestPauseIsSaved(t *testing.T) {
+	f := &fake{claude: func(f *fake, e sandbox.ExecSpec) (int, error) {
+		interrupted(e)
+		return 130, nil
+	}}
+	m := setup(t, f, time.Second)
+	m.Dir.Save(config.Config{Repos: []string{"o/r"}, TaskLimit: 1})
+	saved := func(id string, state State, paused bool) {
+		t.Helper()
+		var task Task
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			err := config.ReadJSON(m.Dir.Path("tasks", id+".json"), &task)
+			if err == nil && task.State == state && task.Paused == paused {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s is saved as %s, paused %v; want %s, %v (%v)", id, task.State, task.Paused, state, paused, err)
+			}
+		}
+	}
+	m.HandleRemote(remoteStart("t1"))
+	f.started(t, 1)
+	m.HandleRemote(remoteStart("t2")) // waits for the slot
+	saved("t2", Queued, false)
+	expire(m)
+	saved("t1", Queued, true)
+	saved("t2", Queued, true)
+	m.Handle(start("local"))
+	f.started(t, 2)
+	m.Handle(start("local2"))
+	saved("local2", Queued, false)
+	m.Tick()
+	saved("local2", Queued, false)
+
+	m.Renew(time.Now(), time.Minute) // the slot is still taken
+	saved("t1", Queued, false)
+	saved("t2", Queued, false)
+	for _, task := range m.Tasks() {
+		m.Handle(&protocol.Command{Type: protocol.Stop, TaskID: task.ID})
+	}
+}
