@@ -22,7 +22,10 @@ const (
 	// CodeDuplicateRunner means a newer runner process uses the same identity.
 	CodeDuplicateRunner ErrorCode = "duplicate_runner"
 	CodeRateLimited     ErrorCode = "rate_limited"
-	CodeInternal        ErrorCode = "internal"
+	// CodeAwaitingApproval refuses everything but a sync and unenrolling to a
+	// runner that nobody has approved yet.
+	CodeAwaitingApproval ErrorCode = "awaiting_approval"
+	CodeInternal         ErrorCode = "internal"
 )
 
 // Status is the HTTP status that goes with a code.
@@ -34,7 +37,7 @@ func (c ErrorCode) Status() int {
 		return http.StatusRequestEntityTooLarge
 	case CodeBadSignature, CodeClockSkew, CodeRepeatedRequest, CodeUnknownRunner:
 		return http.StatusUnauthorized
-	case CodeBadCode:
+	case CodeBadCode, CodeAwaitingApproval:
 		return http.StatusForbidden
 	case CodeRevoked:
 		return http.StatusGone

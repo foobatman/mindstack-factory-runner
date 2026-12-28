@@ -24,7 +24,12 @@ func TestWireNames(t *testing.T) {
 			Acks: []Ack{{ID: "a"}, {ID: "b", Code: AckDraining, Error: "e"}}},
 			`{"version":"v","protocol":1,"instance":"i","last_seq":7,"free_slots":1,"max_slots":2,"signed_in":true,` +
 				`"acks":[{"id":"a"},{"id":"b","code":"draining","error":"e"}]}`},
+		{EnrollResponse{RunnerID: "r", Owner: "o", ControlKey: []byte("k"), AwaitingApproval: true},
+			`{"runner_id":"r","owner":"o","control_key":"aw==","awaiting_approval":true}`},
 		{SyncResponse{LeaseSeconds: 90}, `{"lease_seconds":90}`},
+		{SyncResponse{AwaitingApproval: true}, `{"lease_seconds":0,"awaiting_approval":true}`},
+		{HelloRequest{Nonce: "n"}, `{"nonce":"n"}`},
+		{HelloResponse{ControlKey: []byte("k"), Address: "a", Signature: []byte("s")}, `{"control_key":"aw==","address":"a","signature":"cw=="}`},
 		{EventsRequest{Instance: "i", TaskID: "t", Events: []Event{}}, `{"instance":"i","task_id":"t","events":[]}`},
 		{Question{ID: "1", Question: "q", Header: "h", Options: []Option{{Label: "l"}}, MultiSelect: true},
 			`{"id":"1","question":"q","header":"h","options":[{"label":"l"}],"multi_select":true}`},
@@ -35,7 +40,7 @@ func TestWireNames(t *testing.T) {
 			t.Errorf("%T:\n got %s %v\nwant %s", c.value, b, err, c.want)
 		}
 	}
-	if PathUnenroll != "/v1/runner/unenroll" || LeaseLength != 90*time.Second {
+	if PathUnenroll != "/v1/runner/unenroll" || PathHello != "/v1/runner/hello" || LeaseLength != 90*time.Second {
 		t.Error(PathUnenroll, LeaseLength)
 	}
 	if MaxCommandBytes != 256<<10 || MaxPromptBytes != 64<<10 || MaxQuestions != 4 || MaxOptions != 10 || MaxEnrollBytes != 8<<10 {
@@ -46,7 +51,7 @@ func TestWireNames(t *testing.T) {
 func TestErrorStatus(t *testing.T) {
 	for code, want := range map[ErrorCode]int{
 		"bad_request": 400, "too_large": 413, "bad_signature": 401, "clock_skew": 401, "repeated_request": 401,
-		"unknown_runner": 401, "bad_code": 403, "revoked": 410, "duplicate_runner": 409, "rate_limited": 429,
+		"unknown_runner": 401, "bad_code": 403, "revoked": 410, "duplicate_runner": 409, "rate_limited": 429, "awaiting_approval": 403,
 		"internal": 500, "something_new": http.StatusInternalServerError,
 	} {
 		if got := code.Status(); got != want {
