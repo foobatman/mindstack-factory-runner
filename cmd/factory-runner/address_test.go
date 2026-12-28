@@ -25,7 +25,7 @@ func TestControlPlaneAddress(t *testing.T) {
 		"nothing known":                  {},
 		"no key":                         {url: home},
 		"no address":                     {key: pin},
-		"given":                          {url: home + "/", key: pin, wantURL: home, wantPin: pin},
+		"given":                          {url: home + "/", key: pin, wantURL: home, wantPin: pin, warns: true},
 		"a short fingerprint":            {url: home, key: "ab12:cd34"},
 		"built in":                       {builtURL: home, builtPin: pin, wantURL: home, wantPin: pin},
 		"built in, its address given":    {builtURL: home, builtPin: pin, url: home + "/", wantURL: home, wantPin: pin},
@@ -65,5 +65,8 @@ func TestEnrollWithTheBuiltInControlPlane(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "built for") {
 		t.Errorf("a warning: %s", out)
+	}
+	if strings.Contains(out.String(), trustTheMessage) {
+		t.Errorf("nothing came from a message: %s", out)
 	}
 }

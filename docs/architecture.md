@@ -35,7 +35,8 @@ decoded strictly, everything else leniently.
   `protocol.KeyPin`) or that is built in, and the address the one that was called, so a
   server elsewhere cannot pass on the real one's answer. Only then is the code sent. The
   key that was proved is the one saved for checking commands, and an enrollment reply
-  that names another is refused. There is no default address: any program can listen on
+  that names another is refused. The request names the proved key too, under the Mac's
+  signature, so a control plane refuses one that a server with another key passed on. There is no default address: any program can listen on
   a port of this Mac.
 - **Approval.** While a reply to a sync says `awaiting_approval`, everything else in it is
   ignored, the lease is not renewed and the runner asks every 5 seconds. The state is
@@ -128,6 +129,8 @@ decoded strictly, everything else leniently.
   rest is in the trace on the Mac. Questions and results always pass.
 - A task gets its repository's own GitHub token (`runner.RepoToken`), or else the
   general one. `repo remove` deletes the repository's own.
+  A task checks the approval at each start of its microVM, so it does not then go on
+  with the general token.
 - A revoked runner stops the control plane's tasks and forgets it. So does
   `factory runner unenroll`, after asking the control plane to revoke it: a running runner stops those tasks, and one that
   was not running stops them when it next starts. After a revocation the status

@@ -128,6 +128,39 @@ func TestRepositoryTokenComesFirst(t *testing.T) {
 	}
 }
 
+// Taking a repository's approval back must not let its tasks go on, least of all
+// with the token that reaches the others.
+func TestARemovedRepositoryRunsNoMore(t *testing.T) {
+	m := setup(t, &fake{claude: ok}, time.Second)
+	p := &specs{fake: &fake{claude: ok}}
+	m.Provider = p
+	m.Dir.SetSecret(GitHubToken, "general")
+	m.Dir.SetSecret(RepoToken("o/r"), "own")
+	if err := m.Handle(start("t1")); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, m, "t1", Idle)
+	m.Dir.RemoveRepo("o/r")
+	m.Dir.SetSecret(RepoToken("o/r"), "")
+	message := func() {
+		if err := m.Handle(&protocol.Command{Type: protocol.Message, TaskID: "t1", Prompt: "more"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	message()
+	if got := wait(t, m, "t1", Failed); !strings.Contains(got.Note, "factory runner repo add o/r") {
+		t.Errorf("%+v", got)
+	}
+	if len(p.tokens) != 1 || p.tokens[0] != "own" {
+		t.Errorf("tokens used: %q", p.tokens)
+	}
+	if _, err := m.Dir.ApproveRepo("o/r"); err != nil {
+		t.Fatal(err)
+	}
+	message()
+	wait(t, m, "t1", Idle)
+}
+
 func TestRepoTokenNames(t *testing.T) {
 	seen := map[string]bool{GitHubToken: true, ClaudeToken: true}
 	for _, repo := range []string{"a/b", "a-b/c", "a/b-c", "a/..", "a/b.c"} {

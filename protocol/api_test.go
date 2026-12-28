@@ -16,8 +16,8 @@ func TestWireNames(t *testing.T) {
 		value any
 		want  string
 	}{
-		{EnrollRequest{Code: "c", PublicKey: []byte("k"), Name: "n", Version: "v", Protocol: Version},
-			`{"code":"c","public_key":"aw==","name":"n","version":"v","protocol":1}`},
+		{EnrollRequest{Code: "c", PublicKey: []byte("k"), Name: "n", Version: "v", Protocol: Version, ControlPin: "p"},
+			`{"code":"c","public_key":"aw==","name":"n","version":"v","protocol":1,"control_pin":"p"}`},
 		{EnrollResponse{RunnerID: "r", Owner: "o", ControlKey: []byte("k"), Replaced: "old"},
 			`{"runner_id":"r","owner":"o","control_key":"aw==","replaced":"old"}`},
 		{SyncRequest{Version: "v", Protocol: Version, Instance: "i", LastSeq: 7, FreeSlots: 1, MaxSlots: 2, SignedIn: true,

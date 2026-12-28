@@ -297,7 +297,8 @@ func Enroll(ctx context.Context, dir config.Dir, address, pin, code, version str
 	if err != nil {
 		return nil, err
 	}
-	in := protocol.EnrollRequest{Code: code, PublicKey: public, Name: name, Version: version, Protocol: protocol.Version}
+	in := protocol.EnrollRequest{Code: code, PublicKey: public, Name: name, Version: version, Protocol: protocol.Version,
+		ControlPin: protocol.KeyPin(control)}
 	var out protocol.EnrollResponse
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

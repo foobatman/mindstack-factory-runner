@@ -66,7 +66,7 @@ func TestEnrollAsksAndSaves(t *testing.T) {
 	if got.RunnerID != "r1" || got.Owner != "dev" || got.Replaced != "old-mac" || got.URL != url {
 		t.Errorf("%+v", got)
 	}
-	if in := s.requests()[0]; in.Protocol != protocol.Version || in.Version != "v9" || in.Name == "" || in.Code != "good-code" {
+	if in := s.requests()[0]; in.Protocol != protocol.Version || in.Version != "v9" || in.Name == "" || in.Code != "good-code" || in.ControlPin != s.pin() {
 		t.Errorf("sent %+v", in)
 	}
 	id, err := Load(dir)

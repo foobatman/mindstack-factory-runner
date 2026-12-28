@@ -56,6 +56,9 @@ type EnrollRequest struct {
 	Name      string `json:"name"`
 	Version   string `json:"version"`
 	Protocol  int    `json:"protocol"`
+	// ControlPin is the KeyPin of the server the runner means to join. As it is
+	// signed, a server that passes the request on is found out by the real one.
+	ControlPin string `json:"control_pin"`
 }
 
 // EnrollResponse tells the runner who it is and which key signs its commands.

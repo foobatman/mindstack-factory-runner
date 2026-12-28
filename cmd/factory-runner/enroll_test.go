@@ -122,7 +122,7 @@ func TestEnrollConfirmsFirst(t *testing.T) {
 			t.Errorf("%q: enrolled anyway", typed)
 		}
 		has(t, out.String(), cp.url, "o/one", "o/two", "Claude sign-in", "GitHub token", "progress, questions and results",
-			"The control plane can also approve more repositories", "factory runner repo list", "factory runner repo remove", "Connect? [y/N]")
+			"The control plane can also approve more repositories", "factory runner repo list", "factory runner repo remove", trustTheMessage, "Connect? [y/N]")
 	}
 	for _, typed := range []string{"y\n", "Yes\n"} {
 		dir, cp := freshMac(t)

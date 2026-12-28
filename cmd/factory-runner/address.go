@@ -12,6 +12,11 @@ import (
 // the protocol.KeyPin of its public key.
 var builtinURL, builtinPin string
 
+// trustTheMessage is said where the key comes from the message with the code: the
+// checks then hold only as far as that message does.
+const trustTheMessage = "The address and the key come from the message with the code, and whoever has that key\n" +
+	"controls this Mac's runner. Go on only if nobody else could have changed the message.\n"
+
 var pinRe = regexp.MustCompile(`\A[A-Za-z0-9_-]{43}\z`)
 
 // controlPlane decides which control plane to enroll with, and which key it must
@@ -42,7 +47,9 @@ func controlPlane(url, key string) (address, pin, warning string, err error) {
 	if !pinRe.MatchString(key) {
 		return "", "", "", errors.New("-key is not a control plane's key: copy it from the command that came with the code")
 	}
-	if builtin != "" && (address != builtin || key != builtinPin) {
+	if builtin == "" {
+		warning = trustTheMessage
+	} else if address != builtin || key != builtinPin {
 		warning = fmt.Sprintf("Warning: this is not the control plane this program was built for, %s.\n"+
 			"Go on only if the person who runs yours gave you this command.\n", builtin)
 	}

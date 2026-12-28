@@ -102,6 +102,16 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 		fail(err)
 		return
 	}
+	// The approval may have been taken back since the task started, and with it the
+	// repository's own token: the general one must not take its place.
+	cfg, err := m.Dir.Load()
+	if err == nil && !cfg.RepoApproved(t.Repo) {
+		err = fmt.Errorf("repo %s is no longer approved on the Mac: run factory runner repo add %s on it, then send the task a message to retry", t.Repo, t.Repo)
+	}
+	if err != nil {
+		fail(err)
+		return
+	}
 	if github == "" {
 		if github, err = TokenFor(m.Dir, t.Repo); err != nil {
 			fail(err)
