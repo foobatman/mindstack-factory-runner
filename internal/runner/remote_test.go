@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -121,5 +122,75 @@ func TestRefusalsAreRightInBothPlaces(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "this Mac") {
 			t.Errorf("want %q, got %v", want, err)
 		}
+	}
+}
+
+func approval(repo string) *protocol.Command {
+	return &protocol.Command{ID: "a-" + repo, RunnerID: "r1", Type: protocol.ApproveRepo, TaskID: "t1", Repo: repo, Attempt: 2, Lease: "lease-2"}
+}
+
+func TestTheControlPlaneApprovesARepository(t *testing.T) {
+	m := setup(t, &fake{claude: ok}, time.Second)
+	told := 0
+	m.Approved = func() { told++ }
+	first := remoteStart("t1")
+	first.Repo = "o/other"
+	if err := m.HandleRemote(first); protocol.CodeOf(err) != protocol.AckRepoNotApproved {
+		t.Fatalf("before: %v", err)
+	}
+	// Before the task is here, and more than once.
+	for range 2 {
+		if err := m.HandleRemote(approval("o/other")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.HandleRemote(approval("O/Other")); err != nil {
+		t.Fatal(err)
+	}
+	if told != 1 {
+		t.Errorf("the owner was told %d times", told)
+	}
+	if cfg, err := m.Dir.Load(); err != nil || !slices.Equal(cfg.Repos, []string{"o/r", "o/other"}) {
+		t.Errorf("approved %+v %v", cfg.Repos, err)
+	}
+	if len(m.Tasks()) != 0 {
+		t.Errorf("an approval made a task: %+v", m.Tasks())
+	}
+	first.ID, first.Attempt = "cmd-again", 2
+	if err := m.HandleRemote(first); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, m, "t1", Idle)
+}
+
+func TestApprovalsThatAreNotTaken(t *testing.T) {
+	m := setup(t, &fake{claude: ok}, time.Second)
+	m.Approved = func() { t.Error("told the owner of an approval") }
+	for _, repo := range []string{"", "../etc", "o/r;ls", "o/*"} {
+		if err := m.HandleRemote(approval(repo)); protocol.CodeOf(err) != protocol.AckRefusedCommand {
+			t.Errorf("%q: %v", repo, err)
+		}
+	}
+	// Only the link to the control plane checks a signature.
+	if err := m.Handle(approval("o/other")); protocol.CodeOf(err) != protocol.AckRefusedCommand || !strings.Contains(err.Error(), "repo add") {
+		t.Errorf("from this Mac: %v", err)
+	}
+	if cfg, err := m.Dir.Load(); err != nil || !slices.Equal(cfg.Repos, []string{"o/r"}) {
+		t.Errorf("approved %+v %v", cfg.Repos, err)
+	}
+}
+
+// An approval names a task only so that its sender can follow it.
+func TestAnApprovalTouchesNoTask(t *testing.T) {
+	m := setup(t, &fake{claude: ok}, time.Second)
+	if err := m.Handle(start("t1")); err != nil {
+		t.Fatal(err)
+	}
+	before := wait(t, m, "t1", Idle)
+	if err := m.HandleRemote(approval("o/other")); err != nil {
+		t.Fatal(err)
+	}
+	if after := wait(t, m, "t1", Idle); after.Lease != before.Lease || after.Claim != before.Claim || len(after.Applied) != len(before.Applied) {
+		t.Errorf("before %+v, after %+v", before, after)
 	}
 }

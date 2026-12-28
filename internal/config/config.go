@@ -10,7 +10,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
 // Limits built into the release. Neither the config file nor the control plane
@@ -53,7 +56,7 @@ func (c Config) Slots(totalMiB uint64) int {
 	return max
 }
 
-// RepoApproved reports whether the developer approved repo during setup.
+// RepoApproved reports whether repo was approved, on this Mac or at the control plane.
 func (c Config) RepoApproved(repo string) bool {
 	return slices.ContainsFunc(c.Repos, func(r string) bool { return strings.EqualFold(r, repo) })
 }
@@ -98,6 +101,50 @@ func (d Dir) Load() (Config, error) {
 		return c, nil
 	}
 	return c, err
+}
+
+// ApproveRepo lets the runner work on a repository. The runner refuses tasks for
+// any other, whoever sends them. added is false if it was approved already.
+func (d Dir) ApproveRepo(name string) (added bool, err error) {
+	if !protocol.ValidRepo(name) {
+		return false, fmt.Errorf("%q is not an owner/name", name)
+	}
+	err = d.change(func(c *Config) {
+		if added = !c.RepoApproved(name); added {
+			c.Repos = append(c.Repos, name)
+		}
+	})
+	return added && err == nil, err
+}
+
+// RemoveRepo takes an approval back.
+func (d Dir) RemoveRepo(name string) error {
+	return d.change(func(c *Config) {
+		c.Repos = slices.DeleteFunc(c.Repos, func(r string) bool { return strings.EqualFold(r, name) })
+	})
+}
+
+// change edits the config. The lock keeps another command, or the runner, from
+// saving an older copy over the change. It ends when the file is closed, also if
+// the process dies.
+func (d Dir) change(f func(*Config)) error {
+	l, err := os.OpenFile(d.Path("config", "config.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	for err = syscall.EINTR; errors.Is(err, syscall.EINTR); {
+		err = syscall.Flock(int(l.Fd()), syscall.LOCK_EX)
+	}
+	if err != nil {
+		return err
+	}
+	c, err := d.Load()
+	if err != nil {
+		return err
+	}
+	f(&c)
+	return d.Save(c)
 }
 
 // Save writes the config.

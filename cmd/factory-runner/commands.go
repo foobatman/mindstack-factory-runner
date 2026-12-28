@@ -51,10 +51,13 @@ var commands = []command{
 	{name: "logout", about: "Deletes the saved Claude sign-in from this Mac.",
 		options: plainly(func(_ context.Context, dir config.Dir, _ []string, _ console) error { return logout(dir) })},
 	{name: "repo add", args: "<owner/name>", takes: 1, about: "Approves a repository for tasks.",
-		options: plainly(func(_ context.Context, dir config.Dir, args []string, _ console) error { return addRepo(dir, args[0]) })},
+		options: plainly(func(_ context.Context, dir config.Dir, args []string, _ console) error {
+			_, err := dir.ApproveRepo(args[0])
+			return err
+		})},
 	{name: "repo remove", args: "<owner/name>", takes: 1, about: "Takes an approval back.",
 		options: plainly(func(_ context.Context, dir config.Dir, args []string, _ console) error {
-			return removeRepo(dir, args[0])
+			return dir.RemoveRepo(args[0])
 		})},
 	{name: "repo list", about: "Lists the approved repositories.",
 		options: plainly(func(_ context.Context, dir config.Dir, _ []string, c console) error { return listRepos(dir, c.out) })},

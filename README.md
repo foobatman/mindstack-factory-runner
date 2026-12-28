@@ -116,10 +116,20 @@ fingerprint of the key that signs commands, which you can compare with the
 operator's. If the reply is lost, run the same command again.
 
 The runner makes every connection, so no port is opened on your Mac. It accepts
-only signed commands, and only for repositories you approved. The control plane
+only signed commands, and runs tasks only for approved repositories. The control plane
 receives each task's events: progress, questions and results. Tasks you start
 with `factory runner task start` stay on your Mac.
 
+- **Approving a repository from the control plane.** A task for a repository that this
+  Mac has not approved waits, and the control plane asks for your approval there. If
+  you approve, it adds the repository to this Mac's list. This task and later ones
+  may then use it with this Mac's GitHub token, until you run
+  `factory runner repo remove you/repo`. Each addition is logged and shows a
+  notification; `factory runner repo list` shows the whole list. This Mac cannot check
+  who approved: it trusts the control plane that you enrolled it with, which for now
+  only checks a name. The GitHub token is the other limit: a private repository that
+  it cannot read stays out of reach. A task started on this Mac is still refused at
+  once, until you run `factory runner repo add`.
 - **Disconnecting.** `factory runner unenroll` names the tasks it will stop, asks,
   tells the control plane to revoke this Mac, and forgets it. If the control
   plane cannot be reached, the Mac is disconnected all the same, and the operator

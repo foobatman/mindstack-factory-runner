@@ -210,7 +210,7 @@ func setupSteps(ctx context.Context, dir config.Dir) (running bool, err error) {
 				fmt.Println("that is not an owner/name")
 				continue
 			}
-			if err := addRepo(dir, s); err != nil {
+			if _, err := dir.ApproveRepo(s); err != nil {
 				return running, err
 			}
 			cfg.Repos = append(cfg.Repos, s)
@@ -387,6 +387,14 @@ func (l *logFile) Close() error { return l.f.Close() }
 // notifyQuestion tells the owner that a task waits for an answer.
 func notifyQuestion(log *slog.Logger) func() {
 	return func() { notify(log, "Claude needs an answer. Run: factory runner status") }
+}
+
+// approvedText does not name the repository, which came from the control plane.
+const approvedText = "The control plane approved a repository for this Mac. Run: factory runner repo list"
+
+// notifyApproval tells the owner that the control plane approved a repository.
+func notifyApproval(log *slog.Logger) func() {
+	return func() { notify(log, approvedText) }
 }
 
 // notifyAlert tells the owner that this Mac is not connected any more.
