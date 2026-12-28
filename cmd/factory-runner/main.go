@@ -86,29 +86,6 @@ func logout(dir config.Dir) error {
 	return err
 }
 
-// addRepo approves a repository. The runner refuses tasks for any other,
-// whoever sends them.
-func addRepo(dir config.Dir, name string) error {
-	if !protocol.ValidRepo(name) {
-		return fmt.Errorf("%q is not an owner/name", name)
-	}
-	cfg, err := dir.Load()
-	if err != nil || cfg.RepoApproved(name) {
-		return err
-	}
-	cfg.Repos = append(cfg.Repos, name)
-	return dir.Save(cfg)
-}
-
-func removeRepo(dir config.Dir, name string) error {
-	cfg, err := dir.Load()
-	if err != nil {
-		return err
-	}
-	cfg.Repos = slices.DeleteFunc(cfg.Repos, func(r string) bool { return strings.EqualFold(r, name) })
-	return dir.Save(cfg)
-}
-
 func listRepos(dir config.Dir, out io.Writer) error {
 	cfg, err := dir.Load()
 	for _, r := range cfg.Repos {
@@ -163,7 +140,7 @@ func serve(ctx context.Context, dir config.Dir, wait bool) error {
 	if err := os.WriteFile(dir.Path("logs", "runner.version"), []byte(version+"\n"), 0o600); err != nil {
 		return err
 	}
-	mgr, err := runner.New(ctx, runner.Options{Dir: dir, Provider: provider, Log: log, Asked: notifyQuestion(log)})
+	mgr, err := runner.New(ctx, runner.Options{Dir: dir, Provider: provider, Log: log, Asked: notifyQuestion(log), Approved: notifyApproval(log)})
 	if err != nil {
 		return err
 	}

@@ -26,6 +26,11 @@ const (
 	RefreshToken CommandType = "refresh_token"
 	DeleteTask   CommandType = "delete_task"
 	Drain        CommandType = "drain"
+	// ApproveRepo adds Repo to the ones the Mac may work on, because its owner
+	// approved that at the control plane. TaskID is the task that asked; the Mac
+	// need not have it. A runner that does not know this command answers it with
+	// AckRefusedCommand.
+	ApproveRepo CommandType = "approve_repo"
 )
 
 // Quote is background text written by someone who may not instruct Claude.
@@ -95,7 +100,7 @@ func Decode(data []byte) (*Command, error) {
 func (c *Command) Validate() error {
 	needTask := c.Type != Drain
 	switch c.Type {
-	case Start, Message, Answer, Stop, SaveAndStop, RefreshToken, DeleteTask, Drain:
+	case Start, Message, Answer, Stop, SaveAndStop, RefreshToken, DeleteTask, Drain, ApproveRepo:
 	default:
 		return fmt.Errorf("unknown command type %q", c.Type)
 	}
@@ -118,6 +123,10 @@ func (c *Command) Validate() error {
 		}
 		if c.Prompt == "" {
 			return errors.New("start needs a prompt")
+		}
+	case ApproveRepo:
+		if !ValidRepo(c.Repo) {
+			return fmt.Errorf("invalid repo %q", c.Repo)
 		}
 	case Message:
 		if c.Prompt == "" {

@@ -110,7 +110,8 @@ func TestEnrollConfirmsFirst(t *testing.T) {
 		if cp.called() != "" || isEnrolled(t, dir) {
 			t.Errorf("%q: enrolled anyway", typed)
 		}
-		has(t, out.String(), cp.url, "o/one", "o/two", "Claude sign-in", "GitHub token", "progress, questions and results", "Connect? [y/N]")
+		has(t, out.String(), cp.url, "o/one", "o/two", "Claude sign-in", "GitHub token", "progress, questions and results",
+			"The control plane can also approve more repositories", "factory runner repo list", "factory runner repo remove", "Connect? [y/N]")
 	}
 	for _, typed := range []string{"y\n", "Yes\n"} {
 		dir, cp := freshMac(t)
@@ -360,6 +361,13 @@ func TestAlertsHaveFixedText(t *testing.T) {
 	}
 	if alertText(uplink.AlertRevoked) == alertText(uplink.AlertDuplicate) || alertText("other") != "" {
 		t.Error("alerts are not told apart")
+	}
+}
+
+func TestTheNoticeOfAnApprovalHasFixedText(t *testing.T) {
+	has(t, approvedText, "The control plane approved a repository", "factory runner repo list")
+	if strings.ContainsAny(approvedText, "\"\\\n") {
+		t.Errorf("not safe in a script: %q", approvedText)
 	}
 }
 

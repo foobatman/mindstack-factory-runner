@@ -33,6 +33,10 @@ type Options struct {
 	// takes no arguments on purpose: the question comes from the guest and
 	// must not reach a script or a shell. It must not block.
 	Asked func()
+	// Approved, if set, is called when the control plane has approved a
+	// repository that was not approved before. Like Asked, it takes no arguments
+	// and must not block.
+	Approved func()
 }
 
 // Manager owns the tasks on this machine.
@@ -125,6 +129,9 @@ func (m *Manager) handle(c *protocol.Command, remote bool) error {
 	if err := c.Validate(); err != nil {
 		return &protocol.CommandError{Code: protocol.AckRefusedCommand, Err: err}
 	}
+	if c.Type == protocol.ApproveRepo {
+		return m.approve(c, remote)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	defer m.scheduleLocked()
@@ -156,6 +163,24 @@ func (m *Manager) handle(c *protocol.Command, remote bool) error {
 		return err
 	}
 	return m.saveLocked(t)
+}
+
+// approve adds a repository to the ones this Mac may work on, for the control
+// plane only: whoever is at this Mac has "repo add". It touches no task, so the
+// one it names need not be here, and it is harmless to repeat.
+func (m *Manager) approve(c *protocol.Command, remote bool) error {
+	if !remote {
+		return protocol.Refuse(protocol.AckRefusedCommand, "only the control plane approves a repository this way: use factory runner repo add %s", c.Repo)
+	}
+	added, err := m.Dir.ApproveRepo(c.Repo)
+	if err != nil || !added {
+		return err
+	}
+	m.Log.Info("the control plane approved a repository", "repo", c.Repo, "task", c.TaskID)
+	if m.Approved != nil {
+		m.Approved()
+	}
+	return nil
 }
 
 // record remembers a command ID, so the command is not applied again.

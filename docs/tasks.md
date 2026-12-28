@@ -43,7 +43,8 @@ tests pass on Linux. "Proved" means it was seen working for real.
   first: done, covered by `make integration`
 - C1 Enrolment: device key pair and one-time code, safe to repeat after a lost
   reply; revoked on `unenroll`; copied folders and second runners stopped;
-  a revocation is shown by `status` and as a notification: written
+  a revocation is shown by `status` and as a notification: written. The control
+  plane can approve a repository (`approve_repo`): written, not yet run on a Mac
 - C2 `sync` and `events` HTTPS client, signed requests, leases and attempt numbers,
   pausing without a lease; `status` shows the state of the link and a wrong clock:
   written. An earlier version was tried against a control

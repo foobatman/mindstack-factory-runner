@@ -61,7 +61,7 @@ func (c console) confirm(ctx context.Context, question string) error {
 }
 
 // enroll connects this Mac to a control plane with a one-time code. The control
-// plane can then send tasks, but only for the repositories approved here.
+// plane can then send tasks for the approved repositories, and approve more.
 func enroll(ctx context.Context, dir config.Dir, address, code string, yes bool, c console) error {
 	base, err := uplink.CheckURL(address)
 	if err != nil {
@@ -79,7 +79,7 @@ func enroll(ctx context.Context, dir config.Dir, address, code string, yes bool,
 	if err != nil {
 		return err
 	}
-	repos := "none yet; approve them with factory runner repo add <owner/name>"
+	repos := "none yet; add them with factory runner repo add <owner/name>"
 	if len(cfg.Repos) > 0 {
 		repos = strings.Join(cfg.Repos, ", ")
 	}
@@ -88,6 +88,9 @@ Approved repositories: %s
 
 Once connected, it can have Claude work on the approved repositories, with this
 Mac's Claude sign-in and GitHub token. It receives progress, questions and results.
+The control plane can also approve more repositories: it asks for your approval there,
+not on this Mac. This Mac shows a notification each time. factory runner repo list
+shows them, and factory runner repo remove takes one back.
 `, base, plain(repos))
 	if !yes {
 		if err := c.confirm(ctx, "Connect?"); err != nil {

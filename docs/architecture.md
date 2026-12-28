@@ -99,6 +99,17 @@ decoded strictly, everything else leniently.
   live 3 minutes, and the verifier refuses more than 6. The text uses a constant
   for that (`newWorkStops`), since the protocol does not carry it. While the clock
   is the trouble, `status` gives no times from before, which would be wrong.
+- **Approvals.** `approve_repo` adds a repository to `config/config.json`, with the
+  code of `repo add` and under the same file lock (`config.Dir.ApproveRepo`), so no
+  change made at the same moment is lost. The control plane sends it before a `start`,
+  once the owner has approved there. It names that task only for the sender's sake: the
+  Mac need not have it, and no task is touched. Applying it again does nothing
+  while the repository is on the list. It is
+  taken from the link only, where it is signed and numbered like every command, and not
+  from the spool. The log names the repository; the notification has fixed text and
+  does not. So the control plane decides which repositories tasks may use, within what
+  the GitHub token can reach. The runner cannot tell who approved. A runner from
+  before this command answers `refused_command`.
 - A command from the control plane cannot touch a task started on this Mac, and
   such tasks are never reported to it.
 - A revoked runner stops the control plane's tasks and forgets it. So does

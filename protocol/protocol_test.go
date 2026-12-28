@@ -61,10 +61,22 @@ func TestDecodeRejects(t *testing.T) {
 		"bad branch":    `{"type":"start","task_id":"t1","repo":"o/r","branch":"main","prompt":"p"}`,
 		"bad repo":      `{"type":"start","task_id":"t1","repo":"../../etc","branch":"factory/x","prompt":"p"}`,
 		"trailing":      `{"type":"stop","task_id":"t1"}{}`,
+
+		"approval of no repo":     `{"type":"approve_repo","task_id":"t1"}`,
+		"approval of a bad repo":  `{"type":"approve_repo","task_id":"t1","repo":"../../etc"}`,
+		"approval of every repo":  `{"type":"approve_repo","task_id":"t1","repo":"o/*"}`,
+		"approval without a task": `{"type":"approve_repo","repo":"o/r"}`,
 	} {
 		if _, err := Decode([]byte(s)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestDecodeApproval(t *testing.T) {
+	c, err := Decode([]byte(`{"type":"approve_repo","task_id":"t1","repo":"o/r","attempt":1,"lease":"l"}`))
+	if err != nil || c.Type != ApproveRepo || c.Repo != "o/r" {
+		t.Errorf("%+v %v", c, err)
 	}
 }
 
