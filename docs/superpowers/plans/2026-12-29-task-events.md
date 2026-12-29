@@ -46,7 +46,7 @@
 ### Task 3: Runner events (runner)
 **Files:** Modify `internal/runner/{execute,manager,remote,eventlog}.go`; tests in `internal/runner/events_test.go`
 
-- [ ] Tests: the full sequence of a task; codes of each warning and failure; `message` and `answered` only for local tasks; `runner_restarted`; a token across a cut is masked; pull request of another repository is ignored; stderr is saved and masked
+- [ ] Tests: the full sequence of a task; codes of each warning and failure; `message` and `answered` only for local tasks; `runner_stopped`; a token across a cut is masked; pull request of another repository is ignored; stderr is saved and masked
 - [ ] Red, green, commit
 
 ### Task 4: `watch`, `watch -json` and `task raw` (runner)

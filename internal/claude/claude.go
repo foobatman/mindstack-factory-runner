@@ -210,7 +210,30 @@ type Turn struct {
 	// Begun is set once Claude has done anything: a tool has returned, or it has
 	// replied. It then has the prompt, or has used up the answer, it was given.
 	Begun bool
+
+	tools map[string]use // under way, by the id of the call
 }
+
+// Step is one thing Claude did, for people to follow: it wrote Text, used Tool, or
+// opened a pull request. It is as the guest gave it: redact it, then cut it short.
+type Step struct {
+	Text string
+	Tool *protocol.Tool
+	// Failed marks a second step for a tool that then failed.
+	Failed bool
+	// PullRequest is an address that "gh pr create" printed. Nothing has checked it.
+	PullRequest string
+}
+
+// use is a call of a tool that has not returned.
+type use struct {
+	tool    protocol.Tool
+	opensPR bool
+}
+
+// maxTools is how many calls are remembered at once. Claude makes a few at a time;
+// other programs in the guest can print any number.
+const maxTools = 1000
 
 // line is the part of a stream-json event the runner reads.
 type line struct {
@@ -251,12 +274,20 @@ var (
 	authRe   = regexp.MustCompile(`(?i)not logged in|invalid bearer token|oauth token (has )?(expired|been revoked)|authentication_error|please run /login`)
 )
 
-// Parse reads one line of stream-json output. It returns short progress text,
-// or "" if the line has nothing to show.
-func (t *Turn) Parse(raw []byte) (progress string) {
+// block is the part of a message the runner reads.
+type block struct {
+	Type, Text, Name, ID string
+	Input                json.RawMessage
+	ToolUseID            string `json:"tool_use_id"`
+	IsError              bool   `json:"is_error"`
+	Content              json.RawMessage
+}
+
+// Parse reads one line of stream-json output and returns what it shows Claude doing.
+func (t *Turn) Parse(raw []byte) (steps []Step) {
 	var l line
 	if json.Unmarshal(raw, &l) != nil {
-		return ""
+		return nil
 	}
 	if sessionRe.MatchString(l.SessionID) {
 		t.SessionID = l.SessionID
@@ -268,35 +299,83 @@ func (t *Turn) Parse(raw []byte) (progress string) {
 		}
 	case "user", "assistant":
 		if l.Message == nil {
-			return ""
+			return nil
 		}
-		var blocks []struct{ Type, Text, Name string }
+		var blocks []block
 		if json.Unmarshal(l.Message.Content, &blocks) != nil {
-			return ""
+			return nil
 		}
 		if l.Type == "user" { // Claude Code sends tool results as the user
 			for _, b := range blocks {
-				t.Begun = t.Begun || b.Type == "tool_result"
+				if b.Type == "tool_result" {
+					t.Begun = true
+					steps = append(steps, t.returned(b)...)
+				}
 			}
-			return ""
+			return steps
 		}
 		// "<synthetic>" marks Claude Code's own words, such as a sign-in error.
 		t.Begun = t.Begun || l.Message.Model != "<synthetic>"
-		var parts []string
 		for _, b := range blocks {
-			switch b.Type {
-			case "text":
-				parts = append(parts, b.Text)
-			case "tool_use":
-				parts = append(parts, "→ "+b.Name)
+			switch {
+			case b.Type == "text" && b.Text != "":
+				steps = append(steps, Step{Text: b.Text})
+			case b.Type == "tool_use" && b.Name != "AskUserQuestion": // the question itself follows
+				steps = append(steps, t.used(b))
 			}
 		}
-		return strings.Join(parts, "\n")
 	case "result":
 		t.result(l)
 	}
-	return ""
+	return steps
 }
+
+// used reads the start of a tool call. Of its input, only the one field that says
+// what the call is about is taken.
+func (t *Turn) used(b block) Step {
+	var in map[string]json.RawMessage
+	json.Unmarshal(b.Input, &in) // anything else has no detail
+	var detail string
+	json.Unmarshal(in[detailField[b.Name]], &detail)
+	u := use{tool: protocol.Tool{Name: b.Name}, opensPR: b.Name == "Bash" && createPRRe.MatchString(detail)}
+	u.tool.Detail = strings.TrimPrefix(strings.Join(strings.Fields(detail), " "), RepoDir+"/")
+	if b.ID != "" && len(t.tools) < maxTools {
+		if t.tools == nil {
+			t.tools = map[string]use{}
+		}
+		t.tools[b.ID] = u
+	}
+	return Step{Tool: &u.tool}
+}
+
+// returned reads the end of a tool call.
+func (t *Turn) returned(b block) []Step {
+	u, ok := t.tools[b.ToolUseID]
+	if !ok {
+		return nil
+	}
+	delete(t.tools, b.ToolUseID)
+	if b.IsError {
+		return []Step{{Tool: &u.tool, Failed: true}}
+	}
+	if u.opensPR {
+		if all := pullRequestRe.FindAll(b.Content, -1); len(all) > 0 {
+			return []Step{{PullRequest: string(all[len(all)-1])}}
+		}
+	}
+	return nil
+}
+
+// detailField is the input that says what a call of each tool is about.
+var detailField = map[string]string{
+	"Bash": "command", "Read": "file_path", "Edit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path",
+	"Glob": "pattern", "Grep": "pattern", "WebFetch": "url", "Task": "description", "Agent": "description",
+}
+
+var (
+	createPRRe    = regexp.MustCompile(`\bgh\s+pr\s+create\b`)
+	pullRequestRe = regexp.MustCompile(`https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+`)
+)
 
 // result classifies the final event of a turn.
 func (t *Turn) result(l line) {

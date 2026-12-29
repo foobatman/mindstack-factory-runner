@@ -89,7 +89,7 @@ const (
 	WarnActionsRefused   Code = "actions_refused"
 	WarnConversationLost Code = "conversation_lost"
 	WarnLostContact      Code = "lost_contact"
-	WarnRunnerRestarted  Code = "runner_restarted"
+	WarnRunnerStopped    Code = "runner_stopped"
 	WarnTokenSeen        Code = "token_seen"
 	WarnProgressCut      Code = "progress_cut"
 	WarnTooLarge         Code = "too_large"

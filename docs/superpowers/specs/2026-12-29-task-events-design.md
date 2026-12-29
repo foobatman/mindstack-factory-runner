@@ -62,7 +62,7 @@ new one still takes `progress`, which old runners send.
 | `question`, `result` | runner | As before |
 | `failed` | both | `sign_in`, `repo_not_approved`, `machine`, `claude`; `refused`, `declined`, `lost` |
 | `stopped` | both | It ended because someone stopped it, or its Mac was revoked |
-| `warning` | runner | `usage_limit`, `retrying`, `actions_refused`, `conversation_lost`, `lost_contact`, `runner_restarted`, `token_seen`, `progress_cut`, `too_large` |
+| `warning` | runner | `usage_limit`, `retrying`, `actions_refused`, `conversation_lost`, `lost_contact`, `runner_stopped`, `token_seen`, `progress_cut`, `too_large` |
 | `warning` | control plane | `refused` (a follow-up or an answer), `mac_offline` |
 
 A control plane event is saved in the transaction that makes the change. `mac_offline`

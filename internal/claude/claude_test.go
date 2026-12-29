@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
@@ -154,5 +155,86 @@ func TestResumePrompt(t *testing.T) {
 	}
 	if quoted := ResumePrompt("fix the bug"); !strings.HasPrefix(quoted, got) || !strings.HasSuffix(quoted, "do not start it again.\n\nfix the bug") {
 		t.Errorf("%s", quoted)
+	}
+}
+
+func steps(t *testing.T, lines ...string) []Step {
+	t.Helper()
+	var turn Turn
+	var out []Step
+	for _, l := range lines {
+		out = append(out, turn.Parse([]byte(l))...)
+	}
+	return out
+}
+
+const useTool = `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":%q,"input":%s}]}}`
+
+func TestStepsKeepTheirOrder(t *testing.T) {
+	got := steps(t, `{"type":"assistant","message":{"content":[{"type":"text","text":"First."},{"type":"tool_use","id":"a","name":"Bash","input":{"command":"ls"}},{"type":"text","text":"Then."},{"type":"text","text":""}]}}`)
+	if len(got) != 3 || got[0].Text != "First." || got[1].Tool == nil || got[1].Tool.Detail != "ls" || got[2].Text != "Then." {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestToolDetail(t *testing.T) {
+	for _, c := range []struct{ name, input, want string }{
+		{"Bash", `{"command":"go test ./...\n  | tail","description":"Run"}`, "go test ./... | tail"},
+		{"Read", `{"file_path":"/task/work/repo/cmd/main.go"}`, "cmd/main.go"},
+		{"Edit", `{"file_path":"/etc/hosts","old_string":"secret"}`, "/etc/hosts"},
+		{"Write", `{"file_path":"a.go","content":"secret"}`, "a.go"},
+		{"NotebookEdit", `{"notebook_path":"a.ipynb"}`, "a.ipynb"},
+		{"Glob", `{"pattern":"**/*.go"}`, "**/*.go"},
+		{"Grep", `{"pattern":"func","path":"x"}`, "func"},
+		{"WebFetch", `{"url":"https://go.dev/","prompt":"p"}`, "https://go.dev/"},
+		{"Task", `{"description":"Look around","prompt":"long"}`, "Look around"},
+		{"Agent", `{"description":"Look around"}`, "Look around"},
+		{"TodoWrite", `{"todos":[]}`, ""},
+		{"Bash", `{"command":7}`, ""},
+		{"Bash", `"text"`, ""},
+	} {
+		got := steps(t, fmt.Sprintf(useTool, c.name, c.input))
+		if len(got) != 1 || got[0].Tool == nil || got[0].Tool.Name != c.name || got[0].Tool.Detail != c.want || got[0].Failed {
+			t.Errorf("%s %s: %+v", c.name, c.input, got)
+		}
+	}
+}
+
+func TestAFailedToolIsReportedAgain(t *testing.T) {
+	const failed = `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":%q,"is_error":%v,"content":"Exit code 1"}]}}`
+	use := fmt.Sprintf(useTool, "Bash", `{"command":"false"}`)
+	got := steps(t, use, fmt.Sprintf(failed, "toolu_1", true), fmt.Sprintf(failed, "toolu_1", true), fmt.Sprintf(failed, "unknown", true))
+	if len(got) != 2 || !got[1].Failed || got[1].Tool.Detail != "false" {
+		t.Errorf("%+v", got)
+	}
+	if got := steps(t, use, fmt.Sprintf(failed, "toolu_1", false)); len(got) != 1 {
+		t.Errorf("one that worked: %+v", got)
+	}
+}
+
+func TestPullRequestAddress(t *testing.T) {
+	const url = "https://github.com/o/r/pull/7"
+	const result = `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","is_error":%v,"content":%s}]}}`
+	create := fmt.Sprintf(useTool, "Bash", `{"command":"git push && gh pr create --fill"}`)
+	plain, blocks := `"Creating...\n`+url+`\n"`, `[{"type":"text","text":"`+url+`"}]`
+	for name, c := range map[string]struct {
+		use, result string
+		want        bool
+	}{
+		"text":            {create, fmt.Sprintf(result, false, plain), true},
+		"blocks":          {create, fmt.Sprintf(result, false, blocks), true},
+		"failed":          {create, fmt.Sprintf(result, true, plain), false},
+		"another command": {fmt.Sprintf(useTool, "Bash", `{"command":"gh pr view"}`), fmt.Sprintf(result, false, plain), false},
+		"another tool":    {fmt.Sprintf(useTool, "Read", `{"file_path":"gh pr create"}`), fmt.Sprintf(result, false, plain), false},
+		"no address":      {create, fmt.Sprintf(result, false, `"queued"`), false},
+	} {
+		got := steps(t, c.use, c.result)
+		found := false
+		for _, s := range got {
+			found = found || s.PullRequest == url
+		}
+		if found != c.want {
+			t.Errorf("%s: %+v", name, got)
+		}
 	}
 }
