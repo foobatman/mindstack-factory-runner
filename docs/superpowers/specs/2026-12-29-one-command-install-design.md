@@ -19,7 +19,7 @@ also has two packages and a promotion step.
   downloads the launcher and the runner, checks their SHA-256, puts them in `~/.local/bin`, adds
   that to `PATH` in `~/.zprofile` if it is missing, and runs `factory runner setup` with its
   arguments and the terminal as input. Running it again updates and goes on.
-- **Setup** enrolls first, since a code lasts 10 minutes. Then sign-in, image, isolation checks,
+- **Setup** enrolls first, since a code lasts 10 minutes. Then image, sign-in (it runs in a microVM, so after the image), isolation checks,
   background start. It asks for repositories and a GitHub token only on a Mac without a control
   plane. It ends with the approval command, if the Mac still waits.
 - **Background:** `factory runner background on|off`, a LaunchAgent of the user.

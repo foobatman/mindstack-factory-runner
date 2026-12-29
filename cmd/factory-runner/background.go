@@ -1,0 +1,216 @@
+// The runner as a background service of the Mac's user, and its updates.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/foobatman/mindstack-factory-runner/internal/config"
+)
+
+const (
+	agentLabel = "com.mindstack.factory-runner"
+	// stopSeconds is the time to shut microVMs down cleanly; killing them loses
+	// files that the guest has not written yet.
+	stopSeconds = 90
+	installer   = "https://raw.githubusercontent.com/foobatman/homebrew-factory/main/install.sh"
+)
+
+func agentPath() (string, error) {
+	home, err := os.UserHomeDir()
+	return filepath.Join(home, "Library", "LaunchAgents", agentLabel+".plist"), err
+}
+
+func escaped(s string) string {
+	var b bytes.Buffer
+	xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
+// agentPlist describes the service to launchd. It runs as the user, from login.
+// The runner keeps its own capped log; errorLog only catches crashes.
+func agentPlist(exe, factoryHome, errorLog string) string {
+	env := ""
+	if factoryHome != "" {
+		env = "\t<key>EnvironmentVariables</key>\n\t<dict><key>FACTORY_HOME</key><string>" + escaped(factoryHome) + "</string></dict>\n"
+	}
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>` + agentLabel + `</string>
+	<key>ProgramArguments</key>
+	<array><string>` + escaped(exe) + `</string><string>start</string><string>-wait</string></array>
+` + env + `	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
+	<key>ExitTimeOut</key><integer>` + strconv.Itoa(stopSeconds) + `</integer>
+	<key>ProcessType</key><string>Interactive</string>
+	<key>StandardErrorPath</key><string>` + escaped(errorLog) + `</string>
+</dict>
+</plist>
+`
+}
+
+func launchctl(ctx context.Context, args ...string) error {
+	out, err := exec.CommandContext(ctx, "/bin/launchctl", args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("launchctl %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func domain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
+
+// stopAgent ends the service and waits until it is gone, which takes as long as
+// its microVMs need to shut down.
+func stopAgent(ctx context.Context) error {
+	service := domain() + "/" + agentLabel
+	if launchctl(ctx, "print", service) != nil {
+		return nil // not loaded
+	}
+	stopped := launchctl(ctx, "bootout", service)
+	for deadline := time.Now().Add((stopSeconds + 10) * time.Second); time.Now().Before(deadline); {
+		if launchctl(ctx, "print", service) != nil {
+			return ctx.Err()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	return errors.Join(errors.New("the background runner did not stop"), stopped)
+}
+
+// backgroundOn starts the service, or restarts it with the program as it is now.
+func backgroundOn(ctx context.Context, dir config.Dir, out io.Writer) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	path, err := agentPath()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := stopAgent(ctx); err != nil {
+		return err
+	}
+	if runnerRunning(dir) {
+		fmt.Fprintln(out, "A runner is open in a terminal. The background one takes over when you close that.")
+	}
+	plist := agentPlist(exe, os.Getenv("FACTORY_HOME"), dir.Path("logs", "crash.log"))
+	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
+		return err
+	}
+	if err := launchctl(ctx, "bootstrap", domain(), path); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "The runner runs in the background, from login. factory runner background off stops it.")
+	return nil
+}
+
+func backgroundOff(ctx context.Context, out io.Writer) error {
+	path, err := agentPath()
+	if err != nil {
+		return err
+	}
+	if err := stopAgent(ctx); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	fmt.Fprintln(out, "The background runner is off. Start one with: factory runner background on, or factory runner start")
+	return nil
+}
+
+// offerBackground starts the background service unless the person says no.
+func offerBackground(ctx context.Context, dir config.Dir, c console) error {
+	fmt.Fprint(c.out, "Keep the runner running in the background from now on? [Y/n] ")
+	s, err := bufio.NewReader(c.in).ReadString('\n')
+	if err != nil {
+		return err
+	}
+	if s = strings.ToLower(strings.TrimSpace(s)); s != "" && s != "y" && s != "yes" {
+		fmt.Fprintln(c.out, "Start it with: factory runner start, or later: factory runner background on")
+		return nil
+	}
+	return backgroundOn(ctx, dir, c.out)
+}
+
+// installed is where the installer puts this program.
+func installed() (string, error) {
+	home, err := os.UserHomeDir()
+	return filepath.Join(home, ".local", "bin", "factory-runner"), err
+}
+
+// update runs the installer again, which checks what it downloads and replaces the
+// program, then restarts the background runner if there is one.
+func update(ctx context.Context, dir config.Dir, out io.Writer) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	want, err := installed()
+	if err != nil {
+		return err
+	}
+	if st, err := os.Lstat(want); exe != want || err != nil || !st.Mode().IsRegular() {
+		return fmt.Errorf("this copy, %s, was not put there by the installer: update it the way you got it", exe)
+	}
+	script, err := fetchInstaller(ctx, installer)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-s")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(script), out, os.Stderr
+	cmd.Env = append(os.Environ(), "FACTORY_INSTALL_ONLY=1")
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("the update failed: %w", err)
+	}
+	path, err := agentPath()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(path); err == nil {
+		return backgroundOn(ctx, dir, out)
+	}
+	if runnerRunning(dir) {
+		fmt.Fprintln(out, "Restart the runner to use the new version.")
+	}
+	return nil
+}
+
+// fetchInstaller reads the whole script before any of it runs.
+func fetchInstaller(ctx context.Context, address string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the installer could not be downloaded: %s", res.Status)
+	}
+	return io.ReadAll(io.LimitReader(res.Body, 1<<20))
+}

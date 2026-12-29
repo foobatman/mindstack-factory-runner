@@ -50,8 +50,9 @@ Set up, once:
 
 Run:
   factory runner start                    the runner; leave it open in its own terminal
-  brew services start factory-runner
-                                          or keep it in the background (Homebrew install)
+  factory runner background on            or keep it in the background, from login;
+                                          factory runner background off stops that
+  factory runner update                   install the newest version
   factory runner status                   whether it is running and connected, and its tasks
   factory runner logs [-f]                what it has been doing
 

@@ -11,8 +11,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -78,14 +76,24 @@ func missing(ctx context.Context, dir config.Dir, p *msb.Provider) ([]string, er
 	if token == "" {
 		m = append(m, "Claude sign-in")
 	}
-	cfg, err := dir.Load()
-	if err != nil {
+	if needs, err := needsRepository(dir); err != nil {
 		return nil, err
-	}
-	if len(cfg.Repos) == 0 {
+	} else if needs {
 		m = append(m, "approved repository")
 	}
 	return m, nil
+}
+
+// needsRepository says whether the runner has nothing it may work on. A control
+// plane approves repositories as tasks need them, so an enrolled Mac may start
+// without one.
+func needsRepository(dir config.Dir) (bool, error) {
+	cfg, err := dir.Load()
+	if err != nil || len(cfg.Repos) > 0 {
+		return false, err
+	}
+	id, err := uplink.Load(dir)
+	return id == nil, err
 }
 
 // ready takes the runner lock and checks the runner can work. With wait, it
@@ -139,21 +147,52 @@ func tryReady(ctx context.Context, dir config.Dir, wait bool) (runnerLock *os.Fi
 }
 
 // setup does whatever of the one-time setup is still missing, so it is safe to
-// run again.
-func setup(ctx context.Context, dir config.Dir) error {
-	if st, err := os.Stdin.Stat(); err != nil || st.Mode()&os.ModeCharDevice == 0 {
+// run again. With a code it connects this Mac first, because a code does not last
+// as long as the rest can take.
+func setup(ctx context.Context, dir config.Dir, address, key, code string, yes bool, c console) error {
+	if !c.terminal {
 		return errors.New("factory runner setup asks questions: run it in a terminal")
+	}
+	if code != "" {
+		if err := connectFirst(ctx, dir, address, key, code, yes, c); err != nil {
+			return err
+		}
 	}
 	running, err := setupSteps(ctx, dir)
 	if err != nil {
 		return err
 	}
-	fmt.Println("\nSetup is complete.")
+	fmt.Fprintln(c.out, "\nSetup is complete.")
 	if running {
-		fmt.Println("The runner is already running; it picks up the changes by itself.")
+		fmt.Fprintln(c.out, "The runner is already running; it picks up the changes by itself.")
+	} else if err := offerBackground(ctx, dir, c); err != nil {
+		return err
+	}
+	// Again, as the steps in between print a lot: how to get this Mac approved.
+	link, err := connection(dir, runnerRunning(dir), time.Now())
+	if err != nil {
+		return err
+	}
+	fmt.Fprint(c.out, link)
+	return nil
+}
+
+// connectFirst enrolls this Mac unless it is connected to that control plane
+// already, so that the same command can be run again after its code was used.
+func connectFirst(ctx context.Context, dir config.Dir, address, key, code string, yes bool, c console) error {
+	base, _, _, err := controlPlane(address, key)
+	if err != nil {
+		return err
+	}
+	id, err := uplink.Load(dir)
+	if err != nil {
+		return err
+	}
+	if id != nil && id.URL == base && !id.Copied() {
+		fmt.Fprintf(c.out, "Already connected to %s.\n", id.URL)
 		return nil
 	}
-	return offerStart(ctx)
+	return enroll(ctx, dir, address, key, code, yes, c)
 }
 
 // setupSteps holds the setup lock while it works and reports whether a runner
@@ -187,6 +226,16 @@ func setupSteps(ctx context.Context, dir config.Dir) (running bool, err error) {
 		fmt.Println("already signed in (factory runner logout to change)")
 	} else if err := login(ctx, dir); err != nil {
 		return running, err
+	}
+
+	id, err := uplink.Load(dir)
+	if err != nil {
+		return running, err
+	}
+	if id != nil {
+		// The control plane asks for approval of each repository when a task needs it.
+		step("Isolation checks")
+		return running, verify(ctx, dir, "")
 	}
 
 	step("Repositories")
@@ -236,42 +285,6 @@ func setupSteps(ctx context.Context, dir config.Dir) (running bool, err error) {
 
 	step("Isolation checks")
 	return running, verify(ctx, dir, cfg.Repos[0])
-}
-
-var cellarRe = regexp.MustCompile(`/Cellar/(factory-runner(?:-latest)?)/`)
-
-// formula is the Homebrew package this binary was installed by, or "".
-func formula(executable string) string {
-	if m := cellarRe.FindStringSubmatch(executable); m != nil {
-		return m[1]
-	}
-	return ""
-}
-
-// offerStart starts the background service of a Homebrew install if wanted.
-func offerStart(ctx context.Context) error {
-	name := ""
-	if exe, err := os.Executable(); err == nil {
-		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-			name = formula(resolved)
-		}
-	}
-	if name == "" {
-		fmt.Println("Start the runner with: factory runner start")
-		return nil
-	}
-	fmt.Print("Keep the runner running in the background from now on? [Y/n] ")
-	s, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil {
-		return err
-	}
-	if s = strings.ToLower(strings.TrimSpace(s)); s != "" && s != "y" && s != "yes" {
-		fmt.Println("Later: brew services start", name)
-		return nil
-	}
-	cmd := exec.CommandContext(ctx, "brew", "services", "start", name)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd.Run()
 }
 
 // runnerVersion is the version of the runner that started last, or empty if it
