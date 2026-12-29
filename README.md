@@ -88,9 +88,21 @@ with Homebrew. Then:
 ./factory runner logs -f
 ```
 
-`task watch` shows `continued` when a task goes on after an answer, a follow-up or
-an interruption, and `(the text above)` when the result only repeats the last
-progress text.
+`task watch` prints one event after the other:
+
+```
+14:02:11  started
+14:02:15  claude           I'll run the tests first.
+14:02:16  tool             Bash  go test ./...
+14:03:40  warning          [usage_limit] Claude usage limit reached; paused until 4:00PM
+```
+
+A result that only repeats Claude's last words is `(the text above)`. A line without a
+time says what you can do now. `task watch -json` prints the events for programs, one
+JSON object a line. [All events](docs/architecture.md#events)
+
+If something went wrong, `task raw t-1a2b3c` prints everything Claude Code wrote in the last
+turn, and `-errors` its error output. It holds your code and stays on this Mac.
 
 `-h` after any command explains it and does nothing else. Options may come before
 or after the other arguments. A prompt may begin with a dash: after the

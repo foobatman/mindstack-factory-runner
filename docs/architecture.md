@@ -125,8 +125,8 @@ decoded strictly, everything else leniently.
 - A command from the control plane cannot touch a task started on this Mac, and
   such tasks are never reported to it. Its `drain` stops its own tasks from starting
   and no others.
-- One turn reports at most 2,000 progress events (`maxProgress`), then a warning. The
-  rest is in the trace on the Mac. Questions and results always pass.
+- One turn reports at most 2,000 `claude` and `tool` events (`maxProgress`), then a
+  warning. The rest is in the trace on the Mac. Questions and results always pass.
 - A task gets its repository's own GitHub token (`runner.RepoToken`), or else the
   general one. `repo remove` deletes the repository's own.
   A task checks the approval at each start of its microVM, so it does not then go on
@@ -146,8 +146,9 @@ decoded strictly, everything else leniently.
   first: if only the other files cannot be deleted, the log names them and nothing
   tries again, because they are of no use without it.
 
-The control plane gets the text in events: Claude's progress lines, questions
-and results. Conversations and traces stay on the Mac.
+The control plane gets what is in the [events](#events): Claude's words, the tools it
+used with a short detail, questions and results. What the tools returned, the
+conversations and the raw output stay on the Mac.
 
 ## A task
 
@@ -289,6 +290,46 @@ than closing the connection, which is why checks use `blocked.sh`.
 
 The Claude token is inside the guest, in the environment of the Claude process.
 A determined attack could still leak it through an allowed site.
+
+## Events
+
+An event is one thing that happened to a task, in one form for the runner, the
+control plane and whatever shows tasks later: `protocol.Event`. The runner writes its
+events to `traces/<task>/events.jsonl` and sends those of the control plane's tasks.
+The control plane puts them and its own in one stream for each task and numbers that
+(`seq`). `protocol/eventlog` prints them for `task watch` on both sides.
+
+| Type | Codes | When the runner logs it |
+| --- | --- | --- |
+| `created`, `message`, `answered` | | Someone at this Mac started a task, followed up or answered. For its own tasks the control plane does |
+| `queued` | | The task waits for a place |
+| `notice` | `machine_starting`, `machine_ready` | Around the start of a microVM |
+| `started` | `new`, `message`, `answer`, `resumed` | A Claude run began, and why |
+| `claude` | | Claude wrote something |
+| `tool` | none, `failed` | Claude used a tool; again if it failed |
+| `pull_request` | | `gh pr create` printed the address of one in the task's repository |
+| `question`, `result` | | |
+| `warning` | `usage_limit`, `retrying`, `actions_refused`, `conversation_lost`, `lost_contact`, `runner_stopped`, `token_seen`, `progress_cut`, `too_large` | The task goes on, now or later |
+| `failed` | `sign_in`, `repo_not_approved`, `machine`, `claude` | |
+| `stopped` | | |
+
+- Something new that people should learn about a task becomes an event with a code. The
+  types and codes are in `protocol/event.go`. Programs go by those, never by the text.
+- A tool's detail is its command, path, pattern or address: one line, redacted and then
+  cut to 200 bytes. A command can still hold a password that no pattern knows. What a
+  tool returned is never in an event.
+- A pull request is what the guest says. Nothing has asked GitHub, and nothing may be
+  decided by it. One that was not made with `gh pr create` is not noticed.
+- `turn` is which run of Claude an event is from, and so which raw output.
+- The runner's own log has a line for each event but `claude` and `tool`, without the
+  text.
+- In `task watch` only an event begins with a time, and further lines of a text are
+  indented, so nothing Claude writes can pass for an event.
+
+To look for a fault, `factory runner task raw <id>` prints what Claude Code wrote in the
+last turn (`stream-<turn>.jsonl`), `-turn 2` in another one, and `-errors` its error output
+(`stderr-<turn>.log`, the last 1 MiB). The sign-in and known kinds of keys are masked. The
+raw output of a turn is kept up to 200 MB. `conversation.jsonl` is Claude's own record.
 
 ## Files on the Mac
 

@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -542,45 +541,5 @@ func TestStatusSaysTasksArePaused(t *testing.T) {
 	has(t, says(), "Its tasks are paused now and go on by themselves when it is back")
 	if strings.Contains(says(), "90 seconds") {
 		t.Error(says())
-	}
-}
-
-func TestWatchDoesNotRepeatItself(t *testing.T) {
-	var out bytes.Buffer
-	w := watcher{id: "t-1", out: &out}
-	for i, e := range []protocol.Event{
-		{Type: protocol.EventQueued},
-		{Type: protocol.EventStarted},
-		{Type: protocol.EventProgress, Text: "working"},
-		{Type: protocol.EventWarning, Text: "paused"},
-		{Type: protocol.EventStarted},
-		{Type: protocol.EventProgress, Text: "It is\ndone."},
-		{Type: protocol.EventWarning, Text: "2 actions were refused"},
-		{Type: protocol.EventResult, Text: "It is\ndone."},
-		{Type: protocol.EventStarted},
-		{Type: protocol.EventResult, Text: "It is\ndone."}, // nothing just above it
-		{Type: protocol.EventStarted},
-		{Type: protocol.EventProgress, Text: "nearly"},
-		{Type: protocol.EventResult, Text: "other"},
-		{Type: protocol.EventStarted},
-		{Type: protocol.EventResult},
-	} {
-		e.N = i + 1
-		w.show(e)
-		w.show(e) // the log is read from its start each time
-	}
-	var got []string
-	stamp := len(time.TimeOnly) + 1
-	for _, l := range strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n") {
-		if len(l) > stamp && l[2] == ':' {
-			l = l[stamp:]
-		}
-		got = append(got, strings.TrimRight(l, " "))
-	}
-	want := []string{"queued", "started", "progress  working", "warning   paused", "continued", "progress  It is", "done.",
-		"warning   2 actions were refused", "result    (the text above)", "continued", "result    It is", "done.",
-		"continued", "progress  nearly", "result    other", "continued", "result"}
-	if !slices.Equal(got, want) {
-		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }

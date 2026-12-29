@@ -52,6 +52,8 @@ tests pass on Linux. "Proved" means it was seen working for real.
   written. An earlier version was tried against a control
   plane on the same Linux machine with a stand-in for the microVM. Not yet run on
   a Mac
+- C2a One format for task events, with codes, shared with the control plane; `task watch
+  -json`; `task raw`: written, not yet run on a Mac
 - C3 `save_and_stop` for reassignment, live token refresh
 - C4 Combine waiting follow-ups into one message
 - C5 Network request log in the trace folder; 20 GB trace warning

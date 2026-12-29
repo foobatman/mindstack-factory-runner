@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +27,7 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/internal/runner"
 	"github.com/foobatman/mindstack-factory-runner/internal/uplink"
 	"github.com/foobatman/mindstack-factory-runner/protocol"
+	"github.com/foobatman/mindstack-factory-runner/protocol/eventlog"
 )
 
 // version is set at build time by "make build VERSION=...".
@@ -57,10 +57,12 @@ Run:
 
 In another terminal:
   factory runner task start [-profile node|python|go] <owner/name> "<what to do>"
-  factory runner task watch <id>          follow progress
+  factory runner task watch [-json] <id>  follow progress
   factory runner task send <id> "<text>"  follow up
   factory runner task answer <id>         answer Claude's questions
   factory runner task stop <id>
+  factory runner task raw [-turn N] [-errors] <id>
+                                          Claude's raw output, to look for a fault
   factory runner task list
   factory runner task delete <id>         remove the clone and database; traces stay
 
@@ -315,36 +317,32 @@ func taskLine(t runner.Task) string {
 func paused(t runner.Task) bool { return t.Paused && t.State == runner.Queued }
 
 // plain strips control characters, so text from Claude cannot drive the terminal.
-func plain(s string) string {
-	return strings.Map(func(r rune) rune {
-		if (r < 32 && r != '\n' && r != '\t') || (r >= 127 && r < 160) {
-			return -1
-		}
-		return r
-	}, s)
-}
+func plain(s string) string { return eventlog.Plain(s) }
 
 // watch prints a task's events until interrupted.
-func watch(ctx context.Context, dir config.Dir, id string) error {
+func watch(ctx context.Context, dir config.Dir, id string, asJSON bool, out io.Writer) error {
 	if _, err := loadTask(dir, id); err != nil {
 		return err
 	}
-	w := watcher{id: id, out: os.Stdout}
+	p, last := eventlog.Printer{Out: out, JSON: asJSON}, 0
 	for {
-		f, err := os.Open(dir.Path("traces", id, "events.jsonl"))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		if err == nil {
-			d := json.NewDecoder(f)
-			for {
-				var e protocol.Event
-				if d.Decode(&e) != nil {
-					break
-				}
-				w.show(e)
+		var failed error
+		err := runner.ReadEvents(dir, id, func(e protocol.Event) bool {
+			if e.N <= last {
+				return true
 			}
-			f.Close()
+			last = e.N
+			failed = p.Print(e)
+			switch {
+			case e.Type == protocol.EventQuestion:
+				p.Status("answer with: factory runner task answer " + id)
+			case e.Type == protocol.EventFailed && e.Turn > 0:
+				p.Status(fmt.Sprintf("Claude's raw output: factory runner task raw -turn %d %s", e.Turn, id))
+			}
+			return failed == nil
+		})
+		if err := errors.Join(err, failed); err != nil {
+			return err
 		}
 		select {
 		case <-ctx.Done():
@@ -354,39 +352,26 @@ func watch(ctx context.Context, dir config.Dir, id string) error {
 	}
 }
 
-// watcher prints a task's events, each once.
-type watcher struct {
-	id      string
-	out     io.Writer
-	last    int
-	started bool
-	above   string // the last progress text of this turn
-}
-
-func (w *watcher) show(e protocol.Event) {
-	if e.N <= w.last {
-		return
+// printRaw prints what Claude Code wrote in one turn. It can hold anything that a
+// program in the microVM printed.
+func printRaw(dir config.Dir, id string, turn int, stderr bool, out io.Writer) error {
+	f, err := runner.OpenRaw(dir, id, turn, stderr)
+	if err != nil {
+		return err
 	}
-	w.last = e.N
-	kind, text := string(e.Type), plain(e.Text)
-	switch e.Type {
-	case protocol.EventStarted:
-		// Every turn starts, also after an answer or a pause.
-		if w.started {
-			kind = "continued"
+	defer f.Close()
+	r := bufio.NewReader(f)
+	for {
+		line, err := r.ReadString('\n')
+		if _, err := io.WriteString(out, plain(line)); err != nil {
+			return err
 		}
-		w.started, w.above = true, ""
-	case protocol.EventProgress:
-		w.above = text
-	case protocol.EventResult: // most often Claude's last words, which were progress too
-		if text != "" && text == w.above {
-			text = "(the text above)"
+		if err == io.EOF {
+			return nil
 		}
-	}
-	fmt.Fprintf(w.out, "%s %-9s %s\n", e.Time.Local().Format(time.TimeOnly), kind, text)
-	if e.Type == protocol.EventQuestion {
-		printQuestions(w.out, e.Questions)
-		fmt.Fprintln(w.out, "answer with: factory runner task answer", w.id)
+		if err != nil {
+			return err
+		}
 	}
 }
 
