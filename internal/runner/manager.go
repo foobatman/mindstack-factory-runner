@@ -26,8 +26,10 @@ type Options struct {
 	Provider sandbox.Provider
 	Log      *slog.Logger
 	// Memory reports total and available MiB.
-	Memory       func() (uint64, uint64, error)
-	CPUs         int // cores the Mac has
+	Memory func() (uint64, uint64, error)
+	CPUs   int // cores the Mac has
+	// FreeDisk reports the free space for task disks, in MiB.
+	FreeDisk     func() (uint64, error)
 	QuestionHold time.Duration
 	ExitGrace    time.Duration
 	RunLength    time.Duration
@@ -55,6 +57,7 @@ type Manager struct {
 	ctx         context.Context
 	wg          sync.WaitGroup
 	githubToken map[string]string // per task, from the control plane
+	lowDisk     map[string]bool   // tasks told that they wait for disk space
 }
 
 // run is the live side of a task that holds a slot.
@@ -82,6 +85,9 @@ func New(ctx context.Context, o Options) (*Manager, error) {
 	if o.CPUs == 0 {
 		o.CPUs = runtime.NumCPU()
 	}
+	if o.FreeDisk == nil {
+		o.FreeDisk = o.Dir.FreeDiskMiB
+	}
 	if o.QuestionHold == 0 {
 		o.QuestionHold = config.QuestionHold
 	}
@@ -92,7 +98,7 @@ func New(ctx context.Context, o Options) (*Manager, error) {
 		o.RunLength = config.DefaultRunLength
 	}
 	o.RunLength = min(o.RunLength, config.MaxRunLength)
-	m := &Manager{Options: o, ctx: ctx, tasks: map[string]*Task{}, active: map[string]*run{}, githubToken: map[string]string{}}
+	m := &Manager{Options: o, ctx: ctx, tasks: map[string]*Task{}, active: map[string]*run{}, githubToken: map[string]string{}, lowDisk: map[string]bool{}}
 	entries, err := os.ReadDir(o.Dir.Path("tasks"))
 	if err != nil {
 		return nil, err
@@ -438,6 +444,16 @@ func (m *Manager) scheduleLocked() {
 		m.Log.Error("memory check", "error", err)
 		return
 	}
+	disk, err := m.FreeDisk()
+	if err != nil {
+		m.Log.Error("disk check", "error", err)
+		return
+	}
+	if disk < config.DiskReserveMiB {
+		m.holdForDiskLocked(queue)
+		return
+	}
+	clear(m.lowDisk)
 	slots := cfg.Slots(total, m.CPUs)
 	for _, t := range queue {
 		// One task may always run; more need a full task's worth of free memory.
@@ -451,6 +467,20 @@ func (m *Manager) scheduleLocked() {
 		m.wg.Add(1)
 		go m.execute(ctx, t.ID, r)
 		free -= min(free, config.TaskMemoryMiB)
+	}
+}
+
+// holdForDiskLocked tells each held task, once, why it does not start. The
+// caller holds m.mu.
+func (m *Manager) holdForDiskLocked(queue []*Task) {
+	for _, t := range queue {
+		if m.lowDisk[t.ID] {
+			continue
+		}
+		m.lowDisk[t.ID] = true
+		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Code: protocol.WarnLowDisk,
+			Text: fmt.Sprintf("waiting: the Mac has less than %d GB of free disk. The task starts once space is freed", config.DiskReserveMiB/1024)})
+		m.saveLocked(t)
 	}
 }
 

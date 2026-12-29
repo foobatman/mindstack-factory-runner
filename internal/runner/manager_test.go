@@ -106,6 +106,8 @@ func ok(_ *fake, e sandbox.ExecSpec) (int, error) {
 
 const ask = `"stop_reason":"tool_deferred","deferred_tool_use":{"id":"toolu_1","name":"AskUserQuestion","input":{"questions":[{"question":"Which?","options":[{"label":"a"},{"label":"b"}]}]}}`
 
+func plentyOfDisk() (uint64, error) { return 100 << 10, nil }
+
 func setup(t *testing.T, f *fake, hold time.Duration) *Manager {
 	t.Helper()
 	t.Setenv("FACTORY_HOME", t.TempDir())
@@ -116,7 +118,7 @@ func setup(t *testing.T, f *fake, hold time.Duration) *Manager {
 	dir.Save(config.Config{Repos: []string{"o/r"}})
 	dir.SetSecret(ClaudeToken, token)
 	ctx, cancel := context.WithCancel(context.Background())
-	m, err := New(ctx, Options{Dir: dir, Provider: f, QuestionHold: hold, ExitGrace: time.Second, CPUs: 10,
+	m, err := New(ctx, Options{Dir: dir, Provider: f, QuestionHold: hold, ExitGrace: time.Second, CPUs: 10, FreeDisk: plentyOfDisk,
 		Memory: func() (uint64, uint64, error) { return 16 << 10, 12 << 10, nil }})
 	if err != nil {
 		t.Fatal(err)
@@ -364,7 +366,7 @@ func TestShutdownRequeues(t *testing.T) {
 		<-ctx.Done()
 		return -1, ctx.Err()
 	}}
-	options := Options{Dir: dir, Provider: f, CPUs: 10, Memory: func() (uint64, uint64, error) { return 65536, 65536, nil }}
+	options := Options{Dir: dir, Provider: f, CPUs: 10, FreeDisk: plentyOfDisk, Memory: func() (uint64, uint64, error) { return 65536, 65536, nil }}
 	m, err := New(ctx, options)
 	if err != nil {
 		t.Fatal(err)

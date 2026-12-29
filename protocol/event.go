@@ -95,6 +95,7 @@ const (
 	WarnTooLarge         Code = "too_large"
 	WarnRefused          Code = "refused" // the Mac did not take a follow-up or an answer
 	WarnMacOffline       Code = "mac_offline"
+	WarnLowDisk          Code = "low_disk" // no task starts until the Mac has room
 )
 
 // Why a task failed.
