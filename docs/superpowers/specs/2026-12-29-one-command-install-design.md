@@ -25,6 +25,9 @@ also has two packages and a promotion step.
 - **Background:** `factory runner background on|off`, a LaunchAgent of the user.
   `factory runner update` runs the installer again and restarts the background runner.
 
+- **Linux,** Intel and ARM: both parts are published, and the installer works there. The runner
+  needs KVM, and has no background service there yet.
+
 ## Security
 
 - The installer trusts GitHub and HTTPS. `SHA256SUMS` comes from the same release, so it catches

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -96,6 +97,9 @@ func stopAgent(ctx context.Context) error {
 
 // backgroundOn starts the service, or restarts it with the program as it is now.
 func backgroundOn(ctx context.Context, dir config.Dir, out io.Writer) error {
+	if err := onlyMac(); err != nil {
+		return err
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -124,7 +128,18 @@ func backgroundOn(ctx context.Context, dir config.Dir, out io.Writer) error {
 	return nil
 }
 
+// onlyMac refuses where there is no launchd.
+func onlyMac() error {
+	if runtime.GOOS == "darwin" {
+		return nil
+	}
+	return errors.New("this works only on a Mac. On Linux, have your system run: factory runner start -wait")
+}
+
 func backgroundOff(ctx context.Context, out io.Writer) error {
+	if err := onlyMac(); err != nil {
+		return err
+	}
 	path, err := agentPath()
 	if err != nil {
 		return err
@@ -141,6 +156,10 @@ func backgroundOff(ctx context.Context, out io.Writer) error {
 
 // offerBackground starts the background service unless the person says no.
 func offerBackground(ctx context.Context, dir config.Dir, c console) error {
+	if runtime.GOOS != "darwin" {
+		fmt.Fprintln(c.out, "Start the runner with: factory runner start")
+		return nil
+	}
 	fmt.Fprint(c.out, "Keep the runner running in the background from now on? [Y/n] ")
 	s, err := bufio.NewReader(c.in).ReadString('\n')
 	if err != nil {

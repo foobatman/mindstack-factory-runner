@@ -28,6 +28,8 @@ starts it. It runs as you, from login, never as root. `background off` stops and
   `factory runner task watch <id>` shows the question.
 - **Stop, restart, log out:** the runner shuts its microVMs down cleanly and puts an
   interrupted turn back in the queue. It has 90 seconds.
+- **On Linux** there is no background runner yet: have the system, such as systemd, run
+  `factory runner start -wait` as you.
 - **Update:** `factory runner update` installs the newest release and restarts the
   background runner. A turn that is running then starts again afterwards.
 
@@ -45,7 +47,8 @@ make release
 
 It checks that the Linux tests passed on that commit, runs `make check-mac` (unit and
 isolation tests, release archive, installation), shows the version and commit, and asks. On
-yes it publishes those files, using your `gh` sign-in. **There is one kind of release:
+yes it publishes those files, using your `gh` sign-in. The Linux programs, for Intel and ARM,
+are built meanwhile by GitHub (`linux.yml`), because the runner uses C code. **There is one kind of release:
 everybody who installs or updates from then on gets it.** So try a build from source first
 (`make build`, then `./factory-runner start`).
 
@@ -56,5 +59,6 @@ A version is `v<VERSION>.<n>`, one above the last one published, such as `v0.1.7
 one before it as the latest, and new installations and updates get that:
 `gh release edit <version> --latest`.
 
-The files are `factory-runner-darwin-arm64.tar.gz` and `SHA256SUMS`. The installer finds them
+The files are `factory-runner-darwin-arm64.tar.gz`, `factory-runner-linux-amd64.tar.gz`,
+`factory-runner-linux-arm64.tar.gz` and `SHA256SUMS`. The installer finds them
 by these names, so do not change them. They must stay public.

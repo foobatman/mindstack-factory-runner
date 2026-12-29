@@ -27,8 +27,29 @@ last=$(echo "$numbers" | tail -n 1)
 version=$base.$((${last:-0} + 1))
 if echo "$tags" | grep -q "	refs/tags/$version\$"; then fail "the tag $version already exists"; fi
 
+# The Linux programs are built by GitHub meanwhile, from the same commit.
+gh workflow run linux.yml --repo "$repo" --ref main -f version="$version" -f commit="$commit"
+
 # Builds dist/ for this version. Nothing is rebuilt after this.
 make check-mac VERSION="$version"
+
+run=
+tries=0
+while [ -z "$run" ]; do
+  run=$(gh run list --repo "$repo" --workflow linux.yml --event workflow_dispatch --limit 20 --json databaseId,displayTitle \
+    --jq "[.[] | select(.displayTitle == \"linux $version $commit\")][0].databaseId // empty")
+  tries=$((tries + 1))
+  [ -n "$run" ] || [ $tries -lt 30 ] || fail "the Linux build did not start"
+  [ -n "$run" ] || sleep 2
+done
+gh run watch "$run" --repo "$repo" --exit-status >/dev/null || fail "the Linux build failed: gh run view $run --log-failed"
+linux=$(mktemp -d)
+trap 'rm -rf "$linux"' EXIT
+gh run download "$run" --repo "$repo" --dir "$linux"
+for arch in amd64 arm64; do
+  cp "$linux"/*/factory-runner-linux-$arch.tar.gz dist/ || fail "there is no Linux build for $arch"
+done
+(cd dist && shasum -a 256 *.tar.gz > SHA256SUMS)
 
 echo
 echo "version: $version"
@@ -36,5 +57,6 @@ echo "commit:  $(git log -1 --format='%H %s')"
 printf 'Publish this for everybody? [y/N] '
 read -r answer || answer=
 case $answer in y | Y | yes) ;; *) fail "nothing was published" ;; esac
-gh release create "$version" dist/factory-runner-darwin-arm64.tar.gz dist/SHA256SUMS \
+gh release create "$version" dist/factory-runner-darwin-arm64.tar.gz \
+  dist/factory-runner-linux-amd64.tar.gz dist/factory-runner-linux-arm64.tar.gz dist/SHA256SUMS \
   --repo "$repo" --target "$commit" --title "$version" --latest --generate-notes

@@ -100,6 +100,9 @@ GitHub Actions:
   with KVM, `make integration`. **CI is Linux only; there is no Mac runner, so do
   not add one.** Merging publishes nothing.
 
+- `linux.yml`: builds the runner for Linux on Intel and ARM. Pull requests check that it
+  builds; `make release` starts it for the files of a release.
+
 ### Test on a Mac before opening a pull request
 
 Run this once, on a Mac with Apple silicon, when the change is ready and before you

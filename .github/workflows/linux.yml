@@ -1,0 +1,38 @@
+name: linux
+# Builds the runner for Linux. It uses C code, so a Mac cannot. "make release" starts
+# this with a version and adds the files to the release; a pull request only checks
+# that it builds.
+run-name: "linux ${{ inputs.version || 'check' }} ${{ inputs.commit }}"
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version: { description: "Version, such as v0.1.7", type: string, required: true }
+      commit: { description: "Commit of main to build", type: string, required: true }
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        # An older Ubuntu, so that the program also runs on systems of that age.
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ inputs.version || 'dev' }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.commit }}" }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: make dist VERSION="$VERSION"
+      - run: test "$(./factory-runner version)" = "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7

@@ -46,7 +46,7 @@ control plane:
 curl -fsSL https://raw.githubusercontent.com/foobatman/homebrew-factory/main/install.sh | sh
 ```
 
-It is then `factory runner`, and `factory runner update` updates it.
+That also works on Linux with KVM, on Intel and ARM. It is then `factory runner`, and `factory runner update` updates it.
 [docs/releases.md](docs/releases.md) says what the installation does and how a release is
 made.
 

@@ -12,7 +12,7 @@
 
 ## Global Constraints
 - No administrator password and no Homebrew for the runner.
-- Release files: `factory-runner-darwin-arm64.tar.gz` and `SHA256SUMS` (runner), `factory-control-plane-darwin-arm64.tar.gz` and `SHA256SUMS` (control plane). No version in the names, so `releases/latest/download/` works.
+- Release files: `factory-runner-<os>-<arch>.tar.gz` and `factory-control-plane-<os>-<arch>.tar.gz`, for darwin-arm64, linux-amd64 and linux-arm64, and `SHA256SUMS`. No version in the names, so `releases/latest/download/` works.
 - LaunchAgent label `com.mindstack.factory-runner`; 90 seconds to stop.
 - Publishing asks the developer first.
 
