@@ -4,9 +4,12 @@ For a Claude Code session on the developer's own Mac that is asked to set up, up
 start the control plane and the runner, and for anyone who does it by hand. The result is
 two terminal tabs that stay open: `control-plane` and `runner`.
 
-Both are built from `main`, and may be newer than the Homebrew release. So run them as
-`./factory-control-plane` and `./factory runner` from their folders: a plain `factory` is
-the Homebrew version, if there is one.
+This is for working on them. To only use them, follow the
+[factory README](https://github.com/foobatman/homebrew-factory#readme).
+
+Both are built from `main`, and may be newer than the releases. So run them as
+`./factory-control-plane` and `./factory-runner` from their folders: a plain `factory` runs
+the released versions, if they are installed.
 
 ## What only the developer does
 
@@ -41,8 +44,8 @@ brew services list | grep -E 'factory|postgres'
 ```
 
 If a repository has changes or is on another branch, ask before you switch it. If
-something is running, ask, then stop it: Ctrl-C in its tab, or `brew services stop
-factory-runner` (or `factory-runner-latest`).
+something is running, ask, then stop it: Ctrl-C in its tab, `factory runner
+background off`, or `brew services stop factory-control-plane`.
 
 ## 2. Build
 
@@ -75,7 +78,7 @@ The copy holds the tasks' prompts and results, so it stays on this Mac.
 | Tab | Folder | Command |
 | --- | --- | --- |
 | `control-plane` | `mindstack-factory-control-plane` | `./factory-control-plane serve` |
-| `runner` | `mindstack-factory-runner` | `./factory runner setup`, then see step 4 |
+| `runner` | `mindstack-factory-runner` | `./factory-runner setup`, then see step 4 |
 
 `serve` is ready when it logs `control plane ready`. `setup` skips what is done already;
 the first time it builds the microVM image, which takes about 4 minutes, and asks the
@@ -89,7 +92,7 @@ session, and `setup` needs somebody to type.
 
 ```sh
 (cd mindstack-factory-control-plane && rex run --label control-plane --keep-open --focus=false -- ./factory-control-plane serve)
-(cd mindstack-factory-runner && rex run --label runner -- "$SHELL" -ic './factory runner setup; exec "$SHELL"')
+(cd mindstack-factory-runner && rex run --label runner -- "$SHELL" -ic './factory-runner setup; exec "$SHELL"')
 ```
 
 The second leaves a shell in the tab, for the commands of steps 4 and 5.
@@ -103,7 +106,7 @@ commands to paste into tabs of their own.
 
 ## 4. Connect them
 
-`./factory runner status` in the runner's folder says whether this Mac is connected. If it
+`./factory-runner status` in the runner's folder says whether this Mac is connected. If it
 has a control plane already, go to step 5. Otherwise, in the control plane's folder,
 with the developer's name:
 
@@ -112,8 +115,9 @@ with the developer's name:
 ./factory-control-plane enroll-code <name>  # works for 10 minutes
 ```
 
-It prints a `factory runner enroll -url ... -key ... CODE` command. The developer runs that in
-the `runner` tab, **starting with `./factory`**, and answers its question. The runner
+It prints a command for a Mac that has the runner, `factory runner enroll -url ... -key ... CODE`.
+The developer runs that in the `runner` tab, **starting with `./factory-runner enroll`**, and
+answers its question. The runner
 then prints a `runner approve` command with this Mac's fingerprint. The developer runs that in
 the control plane's folder, starting with `./factory-control-plane`, and answers too.
 
@@ -122,13 +126,13 @@ the control plane's folder, starting with `./factory-control-plane`, and answers
 In the `runner` tab, and leave it open:
 
 ```sh
-./factory runner start
+./factory-runner start
 ```
 
 In another one:
 
 ```sh
-./factory runner status                     # in the runner's folder: "connected"
+./factory-runner status                     # in the runner's folder: "connected"
 ./factory-control-plane runner list         # in the control plane's folder: "connected"
 ```
 
@@ -145,8 +149,8 @@ uses their Claude subscription:
 | What you see | Do |
 | --- | --- |
 | `address already in use` | Another `serve` has port 8080. Find it with `lsof -nP -iTCP:8080 -sTCP:LISTEN`, and ask before you stop it |
-| `already enrolled with ...` | The Mac has a control plane. Ask before `./factory runner unenroll` |
-| `update the control plane first`, or `update it` about the runner | One of the two is older. Do step 2 again, and check that you use `./factory` |
+| `already enrolled with ...` | The Mac has a control plane. Ask before `./factory-runner unenroll` |
+| `update the control plane first`, or `update it` about the runner | One of the two is older. Do step 2 again, and check that you use `./factory-runner` |
 | The code has expired | `enroll-code` again: a new code cancels the old one |
 | `connect: connection refused` from Postgres | `brew services start postgresql@16` |
 | `the runner is already running` | It runs in another tab or in the background: see step 1 |

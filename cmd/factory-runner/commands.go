@@ -25,6 +25,8 @@ type command struct {
 	about string
 	takes int  // how many arguments it needs, options not counted
 	text  bool // the last one is free text
+	// optional means that the last argument may be left out.
+	optional bool
 	// options defines its options and returns what to do once they are read.
 	options func(*flag.FlagSet) action
 }
@@ -35,9 +37,31 @@ func plainly(do action) func(*flag.FlagSet) action {
 }
 
 var commands = []command{
-	{name: "setup", about: "Does the steps of the one-time setup that are still missing.",
-		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, _ console) error { return setup(ctx, dir) })},
-	{name: "image build", about: "Builds the microVM image (10 to 20 minutes).",
+	{name: "setup", args: "[-url URL -key KEY] [-yes] [code]", takes: 1, optional: true,
+		about: "Does the steps of the one-time setup that are still missing. With a code it connects this Mac first.",
+		options: func(f *flag.FlagSet) action {
+			address := f.String("url", "", "control plane address, from the command that came with the code")
+			key := f.String("key", "", "the control plane's key, from the command that came with the code")
+			yes := f.Bool("yes", false, "connect without asking")
+			return func(ctx context.Context, dir config.Dir, args []string, c console) error {
+				code := ""
+				if len(args) > 0 {
+					code = args[0]
+				} else if *address != "" || *key != "" {
+					return errors.New("the code is missing: run the whole command that you were sent")
+				}
+				return setup(ctx, dir, *address, *key, code, *yes, c)
+			}
+		}},
+	{name: "background on", about: "Keeps the runner running in the background, from login.",
+		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+			return backgroundOn(ctx, dir, c.out)
+		})},
+	{name: "background off", about: "Stops the background runner, and does not start it at login.",
+		options: plainly(func(ctx context.Context, _ config.Dir, _ []string, c console) error { return backgroundOff(ctx, c.out) })},
+	{name: "update", about: "Installs the newest version and restarts the background runner.",
+		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error { return update(ctx, dir, c.out) })},
+	{name: "image build", about: "Builds the microVM image (about 4 minutes).",
 		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, _ console) error {
 			p, err := msb.Setup(ctx, dir)
 			if err != nil {
@@ -194,7 +218,7 @@ func run(ctx context.Context, args []string, c console) error {
 		return nil
 	case err != nil:
 		return fmt.Errorf("%w\n%s", err, d.usage())
-	case len(rest) != d.takes:
+	case len(rest) != d.takes && !(d.optional && len(rest) == d.takes-1):
 		return errors.New(d.usage())
 	case do == nil:
 		fmt.Fprintln(c.out, version)

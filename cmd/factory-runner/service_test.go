@@ -81,18 +81,6 @@ func TestLogIsCapped(t *testing.T) {
 	}
 }
 
-func TestFormulaName(t *testing.T) {
-	for path, want := range map[string]string{
-		"/opt/homebrew/Cellar/factory-runner/0.1.7/bin/factory":        "factory-runner",
-		"/opt/homebrew/Cellar/factory-runner-latest/0.1.9/bin/factory": "factory-runner-latest",
-		"/Users/x/mindstack-factory-runner/factory":                    "",
-	} {
-		if got := formula(path); got != want {
-			t.Errorf("%s: %q, want %q", path, got, want)
-		}
-	}
-}
-
 // A note can quote the guest, so it stays on its row and sends no escapes.
 func TestTaskLineIsSafe(t *testing.T) {
 	line := taskLine(runner.Task{ID: "t1", State: runner.Failed, Repo: "o/r", Note: "bad\x1b[2J\nt2  done\r\u009b31m"})

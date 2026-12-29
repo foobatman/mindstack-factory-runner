@@ -6,14 +6,17 @@ the runner and microVM from the V1 spec. You drive it from the terminal, or enro
 it with a control plane. Slack and Linear are not built yet. The task breakdown is in
 [docs/tasks.md](docs/tasks.md).
 
-> **Status:** microVMs build and boot, and `factory runner verify` passes all 19 checks
-> on a 24 GB Apple silicon Mac. Sign-in, GitHub access with your token and a real
-> task are not tested yet.
+**To install and use it, follow the [factory README](https://github.com/foobatman/homebrew-factory#readme).** This one is
+for working on the runner: building it and running it from source.
+
+> **Status:** microVMs build and boot, `verify` passes all 19 checks on a 24 GB Apple
+> silicon Mac, and tasks on public repositories work. GitHub access with your own token is
+> not tested yet.
 
 ## You need
 
 - An Apple silicon Mac (Linux with KVM should also work)
-- To build from source: Go 1.24 or later and the Xcode command line tools: `brew install go`, `xcode-select --install`
+- Go 1.24 or later and a C compiler: `brew install go`, `xcode-select --install`
 - At least 20 GB of free disk and a Claude subscription
 
 ## Limits that protect your Mac
@@ -30,54 +33,37 @@ and the free disk.
 `main` in two terminal tabs. You can also open Claude Code in this folder and ask it to
 "set up the control plane and the runner in two tabs".
 
+## Releases
+
+[docs/releases.md](docs/releases.md) says how one is made, and what setup and the background
+runner do.
+
 ## Tests
 
 `make test` runs the unit tests. `make integration` boots real microVMs and
 checks isolation; see [CLAUDE.md](CLAUDE.md). How it works:
 [docs/architecture.md](docs/architecture.md).
 
-## Install with Homebrew
-
-Once the tap is published (see [docs/homebrew.md](docs/homebrew.md), which also
-covers the background runner):
+## Build
 
 ```sh
-brew tap foobatman/mindstack-factory https://github.com/foobatman/mindstack-factory-homebrew-tap
-brew trust foobatman/mindstack-factory
-brew install foobatman/mindstack-factory/factory-runner
-factory runner setup
-brew services start factory-runner
+make build
 ```
 
-`factory-runner` is the stable release. `factory-runner-latest` is the newest
-published build of `main`; install one or the other.
-
-## Get the binary
-
-Builds for Apple silicon are published by hand (`make release`), first as
-pre-releases, under [Releases](https://github.com/foobatman/mindstack-factory-runner/releases). With
-the [GitHub CLI](https://cli.github.com), put the version you want in `TAG`:
-
-```sh
-gh release download "$TAG" -R foobatman/mindstack-factory-runner
-shasum -a 256 -c SHA256SUMS
-tar -xzf factory-*.tar.gz
-```
-
-The binary is not signed by Apple yet, so macOS blocks a copy downloaded with a
-browser. To build from source instead, run `make build`.
+This makes `./factory-runner`. The installed program is the same, started as
+`factory runner`.
 
 ## Set up
 
-`./factory runner setup` does all of this, skipping what is already done. Step by step:
+`./factory-runner setup` does all of this, skipping what is already done. Step by step:
 
 ```sh
-./factory runner image build          # about 4 minutes on a MacBook Air
-./factory runner login                # open the address it prints, paste the code, then paste the token
-./factory runner repo add you/repo
-./factory runner github-token -repo you/repo   # needed for private repos and pull requests
-./factory runner verify -repo you/repo
-./factory runner doctor
+./factory-runner image build          # about 4 minutes on a MacBook Air
+./factory-runner login                # open the address it prints, paste the code, then paste the token
+./factory-runner repo add you/repo
+./factory-runner github-token -repo you/repo   # needed for private repos and pull requests
+./factory-runner verify -repo you/repo
+./factory-runner doctor
 ```
 
 For the GitHub token, create a
@@ -89,17 +75,16 @@ and the runner says so.
 
 ## Run a task
 
-Keep the runner up with `./factory runner start` in its own terminal, or in the background
-with Homebrew. Then:
+Keep the runner up with `./factory-runner start` in its own terminal. Then:
 
 ```sh
-./factory runner task start -profile node you/repo "Fix the date bug on the invoice page"
-./factory runner task watch t-1a2b3c
-./factory runner task answer t-1a2b3c              # when Claude asks something; 1,3 picks two options, if it allows several
-./factory runner task send t-1a2b3c "Also add a test"
-./factory runner task stop t-1a2b3c
-./factory runner status
-./factory runner logs -f
+./factory-runner task start -profile node you/repo "Fix the date bug on the invoice page"
+./factory-runner task watch t-1a2b3c
+./factory-runner task answer t-1a2b3c              # when Claude asks something; 1,3 picks two options, if it allows several
+./factory-runner task send t-1a2b3c "Also add a test"
+./factory-runner task stop t-1a2b3c
+./factory-runner status
+./factory-runner logs -f
 ```
 
 `task watch` prints one event after the other:
@@ -130,12 +115,12 @@ are under `traces/<task id>/`. They contain your code, so keep FileVault on.
 ## Connect to a control plane
 
 The control plane (a separate repository) keeps the tasks and the queue and hands
-them to your runner. Its operator gives you a command with a one-time code:
+them to your runner. Its `enroll-code` prints a command that starts with `factory runner
+enroll`. Run it with your build:
 
 ```sh
-./factory runner repo add you/repo
-./factory runner enroll -url https://factory.example.com -key KEY XXXX-XXXX-XXXX-XXXX
-./factory runner start
+./factory-runner enroll -url https://factory.example.com -key KEY XXXX-XXXX-XXXX-XXXX
+./factory-runner start
 ```
 
 `-key` names the control plane's key. The runner sends the code only to a server
