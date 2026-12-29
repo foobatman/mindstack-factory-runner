@@ -312,7 +312,7 @@ The control plane puts them and its own in one stream for each task and numbers 
 | `tool` | none, `failed` | Claude used a tool; again if it failed |
 | `pull_request` | | `gh pr create` printed the address of one in the task's repository |
 | `question`, `result` | | |
-| `warning` | `usage_limit`, `retrying`, `actions_refused`, `conversation_lost`, `lost_contact`, `runner_stopped`, `token_seen`, `progress_cut`, `too_large` | The task goes on, now or later |
+| `warning` | `usage_limit`, `retrying`, `actions_refused`, `conversation_lost`, `lost_contact`, `runner_stopped`, `token_seen`, `progress_cut`, `too_large`, `low_disk` | The task goes on, now or later |
 | `failed` | `sign_in`, `repo_not_approved`, `machine`, `claude` | |
 | `stopped` | | |
 

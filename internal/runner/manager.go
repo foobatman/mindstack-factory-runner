@@ -257,6 +257,7 @@ func (m *Manager) applyLocked(c *protocol.Command, remote bool) error {
 	case protocol.Stop:
 		t.State, t.Pending, t.Current, t.Question = Stopped, nil, nil, nil
 		t.First = false
+		delete(m.lowDisk, t.ID)
 		m.emitLocked(t, protocol.Event{Type: protocol.EventStopped, Text: c.Reason})
 		if r != nil {
 			r.stopped = true
@@ -453,13 +454,13 @@ func (m *Manager) scheduleLocked() {
 		m.holdForDiskLocked(queue)
 		return
 	}
-	clear(m.lowDisk)
 	slots := cfg.Slots(total, m.CPUs)
 	for _, t := range queue {
 		// One task may always run; more need a full task's worth of free memory.
 		if len(m.active) >= slots || (len(m.active) > 0 && free < config.TaskMemoryMiB) {
 			return
 		}
+		delete(m.lowDisk, t.ID) // a later wait is told about again
 		ctx, cancel := context.WithCancel(m.ctx)
 		r := &run{cancel: cancel, interupt: make(chan struct{}), wake: make(chan struct{}, 1)}
 		m.active[t.ID] = r
@@ -479,7 +480,7 @@ func (m *Manager) holdForDiskLocked(queue []*Task) {
 		}
 		m.lowDisk[t.ID] = true
 		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Code: protocol.WarnLowDisk,
-			Text: fmt.Sprintf("waiting: the Mac has less than %d GB of free disk. The task starts once space is freed", config.DiskReserveMiB/1024)})
+			Text: fmt.Sprintf("waiting: the Mac has less than %d GB of free disk. The task starts once space is freed. \"factory runner task delete <id>\" removes a finished task's disk", config.DiskReserveMiB/1024)})
 		m.saveLocked(t)
 	}
 }

@@ -73,3 +73,43 @@ func TestRunningTasksStayWithinTheMac(t *testing.T) {
 	close(release)
 	wait(t, m, "t3", Idle)
 }
+
+// Space that hovers around the floor must not repeat the warning, and a task that
+// was stopped and is sent a message again is told again.
+func TestLowDiskWarningIsOncePerWait(t *testing.T) {
+	var free atomic.Uint64
+	release := make(chan struct{})
+	defer close(release)
+	m := setup(t, &fake{claude: func(f *fake, e sandbox.ExecSpec) (int, error) {
+		<-release
+		return ok(f, e)
+	}}, time.Millisecond)
+	m.FreeDisk = func() (uint64, error) { return free.Load(), nil }
+	m.CPUs = 4 // one slot
+	free.Store(100 << 10)
+	for _, id := range []string{"t1", "t2"} {
+		if err := m.Handle(start(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 3 {
+		free.Store(0)
+		m.Tick()
+		free.Store(100 << 10)
+		m.Tick()
+	}
+	if n := lowDiskWarnings(t, m, "t2"); n != 1 {
+		t.Errorf("warnings while waiting: %d", n)
+	}
+	free.Store(0)
+	if err := m.Handle(&protocol.Command{Type: protocol.Stop, TaskID: "t2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Handle(&protocol.Command{Type: protocol.Message, TaskID: "t2", Prompt: "again"}); err != nil {
+		t.Fatal(err)
+	}
+	m.Tick()
+	if n := lowDiskWarnings(t, m, "t2"); n != 2 {
+		t.Errorf("warnings after stop and retry: %d", n)
+	}
+}
