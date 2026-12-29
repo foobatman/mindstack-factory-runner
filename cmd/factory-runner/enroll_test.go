@@ -23,45 +23,56 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
-// controlPlane answers enroll and unenroll and counts what it was asked.
-type controlPlane struct {
+// fakeControlPlane answers enroll and unenroll and counts what it was asked.
+type fakeControlPlane struct {
 	url     string
+	key     *ecdsa.PrivateKey
 	control []byte
 
 	mu     sync.Mutex
 	calls  []string
 	broken bool
+	waits  bool // enrolling needs approval
 }
 
-func (c *controlPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (c *fakeControlPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if r.URL.Path == protocol.PathHello { // it gives nothing away, so it does not count
+		var in protocol.HelloRequest
+		json.NewDecoder(r.Body).Decode(&in)
+		signature, _ := ecdsa.SignASN1(rand.Reader, c.key, protocol.HelloDigest(c.url, in.Nonce))
+		json.NewEncoder(w).Encode(protocol.HelloResponse{ControlKey: c.control, Address: c.url, Signature: signature})
+		return
+	}
 	c.calls = append(c.calls, r.URL.Path)
 	if c.broken {
 		http.Error(w, "bad gateway", http.StatusBadGateway)
 		return
 	}
 	if r.URL.Path == protocol.PathEnroll {
-		json.NewEncoder(w).Encode(protocol.EnrollResponse{RunnerID: "r1", Owner: "Dana", ControlKey: c.control, Replaced: "old-mac"})
+		json.NewEncoder(w).Encode(protocol.EnrollResponse{RunnerID: "r1", Owner: "Dana", ControlKey: c.control, Replaced: "old-mac", AwaitingApproval: c.waits})
 		return
 	}
 	w.Write([]byte("{}"))
 }
 
-func (c *controlPlane) called() string {
+func (c *fakeControlPlane) pin() string { return protocol.KeyPin(c.control) }
+
+func (c *fakeControlPlane) called() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return strings.Join(c.calls, " ")
 }
 
-func freshMac(t *testing.T) (config.Dir, *controlPlane) {
+func freshMac(t *testing.T) (config.Dir, *fakeControlPlane) {
 	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	control, err := protocol.MarshalPublicKey(&key.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp := &controlPlane{control: control}
+	cp := &fakeControlPlane{key: key, control: control}
 	web := httptest.NewServer(cp)
 	t.Cleanup(web.Close)
 	cp.url = web.URL
@@ -104,35 +115,60 @@ func TestEnrollConfirmsFirst(t *testing.T) {
 	for _, typed := range []string{"n\n", "\n", "", "yep\n"} {
 		dir, cp := freshMac(t)
 		c, out := typing(typed)
-		if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, c); err == nil {
+		if err := run(context.Background(), []string{"enroll", "-url", cp.url, "-key", cp.pin(), "CODE"}, c); err == nil {
 			t.Errorf("%q: no error", typed)
 		}
 		if cp.called() != "" || isEnrolled(t, dir) {
 			t.Errorf("%q: enrolled anyway", typed)
 		}
 		has(t, out.String(), cp.url, "o/one", "o/two", "Claude sign-in", "GitHub token", "progress, questions and results",
-			"The control plane can also approve more repositories", "factory runner repo list", "factory runner repo remove", "Connect? [y/N]")
+			"The control plane can also approve more repositories", "factory runner repo list", "factory runner repo remove", trustTheMessage, "Connect? [y/N]")
 	}
 	for _, typed := range []string{"y\n", "Yes\n"} {
 		dir, cp := freshMac(t)
 		c, out := typing(typed)
-		if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, c); err != nil || !isEnrolled(t, dir) {
+		if err := run(context.Background(), []string{"enroll", "-url", cp.url, "-key", cp.pin(), "CODE"}, c); err != nil || !isEnrolled(t, dir) {
 			t.Fatalf("%q: %v", typed, err)
 		}
 		after := out.String()[strings.Index(out.String(), "[y/N]"):]
-		has(t, after, cp.url, "Dana", "old-mac", protocol.Fingerprint(cp.control))
+		has(t, after, cp.url, "Dana", "old-mac")
+		if strings.Contains(after, protocol.Fingerprint(cp.control)) { // people would read out the wrong one
+			t.Errorf("a second fingerprint: %s", after)
+		}
 	}
 }
 
+func TestEnrollSaysThatApprovalIsNeeded(t *testing.T) {
+	dir, cp := freshMac(t)
+	cp.waits = true
+	c, out := typing("y\n")
+	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "-key", cp.pin(), "CODE"}, c); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := uplink.Fingerprint(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has(t, out.String(), "waits for approval", "factory control-plane runner approve "+fingerprint, "in person or on a call", "will replace old-mac")
+	if strings.Contains(out.String(), "is disconnected.") {
+		t.Errorf("the old Mac is still connected:\n%s", out)
+	}
+	s, err := connection(dir, false, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	has(t, s, "waiting for approval", fingerprint)
+}
+
 func TestEnrollFlags(t *testing.T) {
-	for name, args := range map[string]func(url string) []string{
-		"flags first": func(u string) []string { return []string{"-yes", "-url", u, "CODE"} },
-		"code first":  func(u string) []string { return []string{"CODE", "-url", u, "-yes"} },
-		"in between":  func(u string) []string { return []string{"-url=" + u, "CODE", "--yes"} },
+	for name, args := range map[string]func(url, key string) []string{
+		"flags first": func(u, k string) []string { return []string{"-yes", "-url", u, "-key", k, "CODE"} },
+		"code first":  func(u, k string) []string { return []string{"CODE", "-url", u, "-key", k, "-yes"} },
+		"in between":  func(u, k string) []string { return []string{"-url=" + u, "CODE", "-key=" + k, "--yes"} },
 	} {
 		dir, cp := freshMac(t)
 		var out bytes.Buffer
-		if err := run(context.Background(), append([]string{"enroll"}, args(cp.url)...), console{in: strings.NewReader(""), out: &out}); err != nil || !isEnrolled(t, dir) {
+		if err := run(context.Background(), append([]string{"enroll"}, args(cp.url, cp.pin())...), console{in: strings.NewReader(""), out: &out}); err != nil || !isEnrolled(t, dir) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -141,7 +177,7 @@ func TestEnrollFlags(t *testing.T) {
 func TestWithoutATerminalNothingIsSent(t *testing.T) {
 	dir, cp := freshMac(t)
 	nobody := console{in: strings.NewReader("y\n"), out: &bytes.Buffer{}}
-	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, nobody); err == nil || !strings.Contains(err.Error(), "-yes") {
+	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "-key", cp.pin(), "CODE"}, nobody); err == nil || !strings.Contains(err.Error(), "-yes") {
 		t.Errorf("enroll: %v", err)
 	}
 	if cp.called() != "" {
@@ -156,9 +192,9 @@ func TestWithoutATerminalNothingIsSent(t *testing.T) {
 	}
 }
 
-func connect(t *testing.T, dir config.Dir, cp *controlPlane) {
+func connect(t *testing.T, dir config.Dir, cp *fakeControlPlane) {
 	t.Helper()
-	if _, err := uplink.Enroll(context.Background(), dir, cp.url, "CODE", "test"); err != nil {
+	if _, err := uplink.Enroll(context.Background(), dir, cp.url, cp.pin(), "CODE", "test"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -314,11 +350,11 @@ func TestUnenrollWhenACopyCannotBeRuledOut(t *testing.T) {
 func TestEndOfInputSuggestsYes(t *testing.T) {
 	_, cp := freshMac(t)
 	c, _ := typing("")
-	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, c); err == nil || !strings.Contains(err.Error(), "-yes") {
+	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "-key", cp.pin(), "CODE"}, c); err == nil || !strings.Contains(err.Error(), "-yes") {
 		t.Errorf("%v", err)
 	}
 	c, _ = typing("n\n")
-	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "CODE"}, c); err == nil || strings.Contains(err.Error(), "-yes") {
+	if err := run(context.Background(), []string{"enroll", "-url", cp.url, "-key", cp.pin(), "CODE"}, c); err == nil || strings.Contains(err.Error(), "-yes") {
 		t.Errorf("after a no: %v", err)
 	}
 }
@@ -352,7 +388,7 @@ func TestStatusAfterTheControlPlaneDisconnects(t *testing.T) {
 }
 
 func TestAlertsHaveFixedText(t *testing.T) {
-	for _, a := range []uplink.Alert{uplink.AlertRevoked, uplink.AlertDuplicate} {
+	for _, a := range []uplink.Alert{uplink.AlertRevoked, uplink.AlertDuplicate, uplink.AlertApproved} {
 		text := alertText(a)
 		has(t, text, "factory runner status")
 		if strings.ContainsAny(text, "\"\\\n") {
@@ -400,7 +436,7 @@ func TestEnrollSaysWhatHappensNext(t *testing.T) {
 			want, not = "The runner is running and connects by itself within a few seconds. Check with: factory runner status", want
 		}
 		c, out := typing("")
-		if err := run(context.Background(), []string{"enroll", "-yes", "-url", cp.url, "CODE"}, c); err != nil {
+		if err := run(context.Background(), []string{"enroll", "-yes", "-url", cp.url, "-key", cp.pin(), "CODE"}, c); err != nil {
 			t.Fatal(err)
 		}
 		if has(t, out.String(), want); strings.Contains(out.String(), not) {
@@ -481,7 +517,7 @@ func TestPausedTaskSaysWhy(t *testing.T) {
 func TestStatusSaysTasksArePaused(t *testing.T) {
 	dir, cp := freshMac(t)
 	c, _ := typing("")
-	if err := run(context.Background(), []string{"enroll", "-yes", "-url", cp.url, "CODE"}, c); err != nil {
+	if err := run(context.Background(), []string{"enroll", "-yes", "-url", cp.url, "-key", cp.pin(), "CODE"}, c); err != nil {
 		t.Fatal(err)
 	}
 	id, err := uplink.Load(dir)

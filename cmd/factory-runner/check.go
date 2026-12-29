@@ -52,7 +52,7 @@ func login(ctx context.Context, dir config.Dir) error {
 }
 
 // verify runs the isolation checks in a microVM configured like a task's.
-// private is a repository that only the saved GitHub token can read, or empty.
+// private is a repository that only its saved GitHub token can read, or empty.
 func verify(ctx context.Context, dir config.Dir, private string) error {
 	p, err := msb.Setup(ctx, dir)
 	if err != nil {
@@ -61,7 +61,7 @@ func verify(ctx context.Context, dir config.Dir, private string) error {
 	if !p.HasImage(ctx) {
 		return errors.New("build the image first: factory runner image build")
 	}
-	github, err := dir.Secret(runner.GitHubToken)
+	github, err := runner.TokenFor(dir, private)
 	if err != nil {
 		return err
 	}
@@ -132,6 +132,9 @@ func doctor(ctx context.Context, dir config.Dir) error {
 	say(len(cfg.Repos) > 0, "approved repos", strings.Join(cfg.Repos, ", "))
 	token, _ := dir.Secret(runner.ClaudeToken)
 	say(token != "", "Claude sign-in", "")
+	if err := warnShared(dir, os.Stdout); err != nil {
+		say(false, "GitHub tokens", err.Error())
+	}
 	p, err := msb.Setup(ctx, dir)
 	say(err == nil, "microsandbox", msb.Version)
 	if err != nil {

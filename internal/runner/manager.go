@@ -48,7 +48,8 @@ type Manager struct {
 	active      map[string]*run
 	paused      time.Time // Claude usage limit
 	leaseEnd    time.Time // the control plane's tasks may run until then
-	draining    bool
+	draining    bool      // by the owner: no task starts
+	remoteDrain bool      // by the control plane: none of its own starts
 	ctx         context.Context
 	wg          sync.WaitGroup
 	githubToken map[string]string // per task, from the control plane
@@ -200,7 +201,11 @@ const keptCommands = 20
 
 func (m *Manager) applyLocked(c *protocol.Command, remote bool) error {
 	if c.Type == protocol.Drain {
-		m.draining = true
+		if remote {
+			m.remoteDrain = true
+		} else {
+			m.draining = true
+		}
 		return nil
 	}
 	t := m.tasks[c.TaskID]
@@ -274,7 +279,7 @@ func (m *Manager) startLocked(c *protocol.Command, existing *Task, remote bool) 
 	switch {
 	case existing != nil:
 		return protocol.Refuse(protocol.AckTaskExists, "task %q already exists", c.TaskID)
-	case m.draining:
+	case m.draining, remote && m.remoteDrain:
 		return protocol.Refuse(protocol.AckDraining, "runner is draining")
 	case !cfg.RepoApproved(c.Repo):
 		return protocol.Refuse(protocol.AckRepoNotApproved, "repo %s is not approved on the Mac: run factory runner repo add %s on it, then start the task again", c.Repo, c.Repo)
@@ -392,7 +397,7 @@ func (m *Manager) scheduleLocked() {
 	var queue []*Task
 	for _, t := range m.tasks {
 		// A task whose last run has not finished cleaning up is left alone.
-		if t.State == Queued && m.active[t.ID] == nil && !m.pausedLocked(t) {
+		if t.State == Queued && m.active[t.ID] == nil && !m.pausedLocked(t) && !(t.Remote && m.remoteDrain) {
 			queue = append(queue, t)
 		}
 	}

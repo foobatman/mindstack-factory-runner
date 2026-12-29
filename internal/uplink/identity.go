@@ -227,17 +227,62 @@ func discardPending(dir config.Dir) error {
 // Enrollment is the result of enrolling.
 type Enrollment struct {
 	*Identity
-	Replaced string // the name of the Mac this one took the place of, if any
+	// Replaced is the name of the Mac this one took the place of, or will once
+	// it is approved, if any.
+	Replaced string
+	// Awaiting means that an operator has to approve this Mac first.
+	Awaiting bool
 }
 
 var runnerIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// Enroll exchanges a one-time code for an identity and saves it. If the reply is
+// challenge has the server at base prove that it is the control plane whose key
+// pin names, and returns that key. Nothing secret is sent.
+func challenge(ctx context.Context, base, pin string) ([]byte, error) {
+	random := make([]byte, 16)
+	if _, err := rand.Read(random); err != nil {
+		return nil, err
+	}
+	nonce := hex.EncodeToString(random)
+	body, err := json.Marshal(protocol.HelloRequest{Nonce: nonce})
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+protocol.PathHello, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	var out protocol.HelloResponse
+	_, err = do(httpClient(), req, &out)
+	if refusal(err) == protocol.CodeBadRequest { // it knows no such call
+		return nil, fmt.Errorf("%s cannot prove who it is: update the control plane first", base)
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch err := out.Verify(pin, base, nonce); {
+	case errors.Is(err, protocol.ErrOtherAddress):
+		return nil, fmt.Errorf("the control plane says that it is reached at %s, not at %s", oneLine(out.Address, 200), base)
+	case err != nil:
+		return nil, fmt.Errorf("the server at %s is not the control plane you want to connect to: %w", base, err)
+	}
+	return out.ControlKey, nil
+}
+
+// Enroll exchanges a one-time code for an identity and saves it. The code is only
+// sent to a server that has the key pin names: see protocol.KeyPin. If the reply is
 // lost, calling it again with the same code and address completes the enrollment.
-func Enroll(ctx context.Context, dir config.Dir, address, code, version string) (*Enrollment, error) {
+func Enroll(ctx context.Context, dir config.Dir, address, pin, code, version string) (*Enrollment, error) {
 	base, err := CheckURL(address)
 	if err != nil {
 		return nil, err
+	}
+	control, err := challenge(ctx, base, pin)
+	if err != nil {
+		return nil, fmt.Errorf("%w (the code was not sent)", err)
 	}
 	code = strings.TrimSpace(code)
 	key, err := pendingKey(dir, base, code)
@@ -252,7 +297,8 @@ func Enroll(ctx context.Context, dir config.Dir, address, code, version string) 
 	if err != nil {
 		return nil, err
 	}
-	in := protocol.EnrollRequest{Code: code, PublicKey: public, Name: name, Version: version, Protocol: protocol.Version}
+	in := protocol.EnrollRequest{Code: code, PublicKey: public, Name: name, Version: version, Protocol: protocol.Version,
+		ControlPin: protocol.KeyPin(control)}
 	var out protocol.EnrollResponse
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -266,8 +312,8 @@ func Enroll(ctx context.Context, dir config.Dir, address, code, version string) 
 		}
 		return nil, err
 	}
-	if _, err := protocol.ParsePublicKey(out.ControlKey); err != nil {
-		return nil, fmt.Errorf("control plane key: %w", err)
+	if !bytes.Equal(out.ControlKey, control) {
+		return nil, errors.New("the control plane answered with another key than the one it proved to have")
 	}
 	if !runnerIDRe.MatchString(out.RunnerID) {
 		return nil, errors.New("the control plane sent no usable runner id")
@@ -276,17 +322,20 @@ func Enroll(ctx context.Context, dir config.Dir, address, code, version string) 
 	if err != nil {
 		return nil, err
 	}
-	id := &Identity{URL: base, RunnerID: out.RunnerID, Owner: oneLine(out.Owner, 200), ControlKey: out.ControlKey, Machine: machineHash()}
+	id := &Identity{URL: base, RunnerID: out.RunnerID, Owner: oneLine(out.Owner, 200), ControlKey: control, Machine: machineHash()}
 	if err := dir.SetSecret(keyName, base64.StdEncoding.EncodeToString(der)); err != nil {
 		return nil, err
 	}
 	if err := remove(statusPath(dir)); err != nil { // it is about an earlier enrollment
 		return nil, err
 	}
+	if out.AwaitingApproval { // the link writes it too, so an error does not matter
+		config.WriteJSON(statusPath(dir), Status{RunnerID: id.RunnerID, Awaiting: true})
+	}
 	if err := config.WriteJSON(identityPath(dir), id); err != nil {
 		return nil, err
 	}
-	return &Enrollment{Identity: id, Replaced: oneLine(out.Replaced, 200)}, discardPending(dir)
+	return &Enrollment{Identity: id, Replaced: oneLine(out.Replaced, 200), Awaiting: out.AwaitingApproval}, discardPending(dir)
 }
 
 // Revoke tells the control plane to stop trusting this Mac. It must not be used
@@ -311,6 +360,20 @@ func Revoke(ctx context.Context, dir config.Dir, id *Identity) error {
 		return nil
 	}
 	return err
+}
+
+// Fingerprint is that of this Mac's own key, for its owner to read to the
+// operator who approves it.
+func Fingerprint(dir config.Dir) (string, error) {
+	key, err := deviceKey(dir)
+	if err != nil {
+		return "", err
+	}
+	public, err := protocol.MarshalPublicKey(&key.PublicKey)
+	if err != nil {
+		return "", err
+	}
+	return protocol.Fingerprint(public), nil
 }
 
 func deviceKey(dir config.Dir) (*ecdsa.PrivateKey, error) {

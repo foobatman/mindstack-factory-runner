@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
-	"github.com/foobatman/mindstack-factory-runner/internal/runner"
 	"github.com/foobatman/mindstack-factory-runner/internal/sandbox/msb"
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
@@ -51,26 +50,29 @@ var commands = []command{
 	{name: "logout", about: "Deletes the saved Claude sign-in from this Mac.",
 		options: plainly(func(_ context.Context, dir config.Dir, _ []string, _ console) error { return logout(dir) })},
 	{name: "repo add", args: "<owner/name>", takes: 1, about: "Approves a repository for tasks.",
-		options: plainly(func(_ context.Context, dir config.Dir, args []string, _ console) error {
-			_, err := dir.ApproveRepo(args[0])
-			return err
+		options: plainly(func(_ context.Context, dir config.Dir, args []string, c console) error {
+			return addRepo(dir, args[0], c.out)
 		})},
 	{name: "repo remove", args: "<owner/name>", takes: 1, about: "Takes an approval back.",
 		options: plainly(func(_ context.Context, dir config.Dir, args []string, _ console) error {
-			return dir.RemoveRepo(args[0])
+			return removeRepo(dir, args[0])
 		})},
 	{name: "repo list", about: "Lists the approved repositories.",
 		options: plainly(func(_ context.Context, dir config.Dir, _ []string, c console) error { return listRepos(dir, c.out) })},
-	{name: "github-token", about: "Asks for a GitHub token and saves it on this Mac.",
-		options: plainly(func(_ context.Context, dir config.Dir, _ []string, _ console) error {
-			return saveSecret(dir, runner.GitHubToken, "Paste a fine-grained GitHub token limited to the repo (Contents and Pull requests: read and write)")
-		})},
-	{name: "enroll", args: "[-url URL] [-yes] <code>", takes: 1, about: "Connects this Mac to a control plane. It asks first.",
+	{name: "github-token", args: "[-repo owner/name]", about: "Asks for a GitHub token and saves it on this Mac.",
 		options: func(f *flag.FlagSet) action {
-			address := f.String("url", defaultControlPlane, "control plane address")
+			repo := f.String("repo", "", "use the token for this repository only, instead of the general one")
+			return func(_ context.Context, dir config.Dir, _ []string, c console) error {
+				return saveToken(dir, *repo, c.out)
+			}
+		}},
+	{name: "enroll", args: "[-url URL -key KEY] [-yes] <code>", takes: 1, about: "Connects this Mac to a control plane. It asks first.",
+		options: func(f *flag.FlagSet) action {
+			address := f.String("url", "", "control plane address, from the command that came with the code")
+			key := f.String("key", "", "the control plane's key, from the command that came with the code")
 			yes := f.Bool("yes", false, "connect without asking")
 			return func(ctx context.Context, dir config.Dir, args []string, c console) error {
-				return enroll(ctx, dir, *address, args[0], *yes, c)
+				return enroll(ctx, dir, *address, *key, args[0], *yes, c)
 			}
 		}},
 	{name: "unenroll", args: "[-yes]", about: "Disconnects this Mac from the control plane. It asks first.",

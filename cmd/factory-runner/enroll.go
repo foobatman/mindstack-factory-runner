@@ -14,11 +14,7 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/internal/runner"
 	"github.com/foobatman/mindstack-factory-runner/internal/uplink"
-	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
-
-// defaultControlPlane is a control plane running on this Mac.
-const defaultControlPlane = "http://127.0.0.1:8080"
 
 // console is where a command shows text and asks questions.
 type console struct {
@@ -62,8 +58,8 @@ func (c console) confirm(ctx context.Context, question string) error {
 
 // enroll connects this Mac to a control plane with a one-time code. The control
 // plane can then send tasks for the approved repositories, and approve more.
-func enroll(ctx context.Context, dir config.Dir, address, code string, yes bool, c console) error {
-	base, err := uplink.CheckURL(address)
+func enroll(ctx context.Context, dir config.Dir, address, key, code string, yes bool, c console) error {
+	base, pin, warning, err := controlPlane(address, key)
 	if err != nil {
 		return err
 	}
@@ -83,6 +79,9 @@ func enroll(ctx context.Context, dir config.Dir, address, code string, yes bool,
 	if len(cfg.Repos) > 0 {
 		repos = strings.Join(cfg.Repos, ", ")
 	}
+	if warning != "" {
+		fmt.Fprintln(c.out, warning)
+	}
 	fmt.Fprintf(c.out, `Control plane: %s
 Approved repositories: %s
 
@@ -97,19 +96,46 @@ shows them, and factory runner repo remove takes one back.
 			return err
 		}
 	}
-	e, err := uplink.Enroll(ctx, dir, base, code, version)
+	e, err := uplink.Enroll(ctx, dir, base, pin, code, version)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "\nConnected to %s for %s, as %s.\n", e.URL, plain(e.Owner), e.RunnerID)
-	if e.Replaced != "" {
+	verb := "Connected to"
+	if e.Awaiting {
+		verb = "Enrolled with"
+	}
+	fmt.Fprintf(c.out, "\n%s %s for %s, as %s.\n", verb, e.URL, plain(e.Owner), e.RunnerID)
+	if e.Awaiting {
+		if err := sayApproval(dir, e, c); err != nil {
+			return err
+		}
+	} else if e.Replaced != "" {
 		fmt.Fprintf(c.out, "This Mac replaces %s, which is disconnected.\n", plain(e.Replaced))
 	}
-	fmt.Fprintln(c.out, "Control key fingerprint:", protocol.Fingerprint(e.ControlKey))
 	if runnerRunning(dir) {
 		fmt.Fprintln(c.out, "The runner is running and connects by itself within a few seconds. Check with: factory runner status")
 	} else {
 		fmt.Fprintln(c.out, "Start the runner with: factory runner start")
+	}
+	return nil
+}
+
+// sayApproval tells the owner how this Mac gets approved. The fingerprint must not
+// travel with the code: whoever could take the code could change it there.
+func sayApproval(dir config.Dir, e *uplink.Enrollment, c console) error {
+	fingerprint, err := uplink.Fingerprint(dir)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, `
+This Mac waits for approval and gets no tasks until then. Read this command to the
+operator in person or on a call, not where you got the code. They have one day:
+
+  factory control-plane runner approve %s
+
+`, fingerprint)
+	if e.Replaced != "" {
+		fmt.Fprintf(c.out, "Once approved, this Mac will replace %s, which is then disconnected.\n", plain(e.Replaced))
 	}
 	return nil
 }

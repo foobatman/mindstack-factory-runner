@@ -32,7 +32,7 @@ func enrolled(t *testing.T) (*server, config.Dir, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Enroll(context.Background(), dir, web.URL, "good-code", "test"); err != nil {
+	if _, err := Enroll(context.Background(), dir, web.URL, s.pin(), "good-code", "test"); err != nil {
 		t.Fatal(err)
 	}
 	return s, dir, web.URL

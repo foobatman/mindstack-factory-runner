@@ -61,14 +61,17 @@ browser. To build from source instead, run `make build`.
 ./factory runner image build          # about 4 minutes on a MacBook Air
 ./factory runner login                # open the address it prints, paste the code, then paste the token
 ./factory runner repo add you/repo
-./factory runner github-token         # needed for private repos and pull requests
+./factory runner github-token -repo you/repo   # needed for private repos and pull requests
 ./factory runner verify -repo you/repo
 ./factory runner doctor
 ```
 
 For the GitHub token, create a
 [fine-grained token](https://github.com/settings/personal-access-tokens/new)
-limited to the repo, with Contents and Pull requests set to read and write.
+limited to the repo, with Contents and Pull requests set to read and write. Give each
+repository its own. `github-token` without `-repo` saves one for every repository that
+has none, also those approved later; a task in one of them can then reach the others,
+and the runner says so.
 
 ## Run a task
 
@@ -101,19 +104,28 @@ are under `traces/<task id>/`. They contain your code, so keep FileVault on.
 ## Connect to a control plane
 
 The control plane (a separate repository) keeps the tasks and the queue and hands
-them to your runner. Get a one-time code from it, then:
+them to your runner. Its operator gives you a command with a one-time code:
 
 ```sh
 ./factory runner repo add you/repo
-./factory runner enroll XXXX-XXXX-XXXX-XXXX                      # a control plane on this Mac
-./factory runner enroll -url https://factory.example.com XXXX-XXXX-XXXX-XXXX
+./factory runner enroll -url https://factory.example.com -key KEY XXXX-XXXX-XXXX-XXXX
 ./factory runner start
 ```
 
+`-key` names the control plane's key. The runner sends the code only to a server
+that proves it has that key and is meant to be at that address. A build can have both
+built in (`make build CONTROL_PLANE_URL=... CONTROL_PLANE_KEY=...`), and then the code
+is enough.
+
 `enroll` shows the address and your approved repositories and asks before it sends
-anything; `-yes` skips the question, which a script needs. Then it prints a
-fingerprint of the key that signs commands, which you can compare with the
-operator's. If the reply is lost, run the same command again.
+the code; `-yes` skips the question, which a script needs. If the reply is lost, run
+the same command again.
+
+**Your Mac then waits for approval** and gets no tasks. `enroll` and
+`factory runner status` print the fingerprint of this Mac's key. Read it to the
+operator in person or on a call, not in the chat or mail that the code came in:
+whoever could take the code there could also change the fingerprint. A notification
+appears once they have approved it. They have one day.
 
 The runner makes every connection, so no port is opened on your Mac. It accepts
 only signed commands, and runs tasks only for approved repositories. The control plane
@@ -151,9 +163,11 @@ with `factory runner task start` stay on your Mac.
 - **A new Mac.** Do not carry the enrollment over by copying
   `~/.mindstack-factory`: the copy will not connect, and `factory runner status`
   says so. Run `factory runner unenroll` on the copy, which leaves the first Mac
-  connected, then `enroll`. Enrolling the new Mac replaces the old one if both
-  belong to the same person: the old one is disconnected and its tasks from the
-  control plane stop.
+  connected, then `enroll`. If both belong to the same person, the new Mac replaces
+  the old one when the operator approves it: the old one is then disconnected and its
+  tasks from the control plane stop.
+- **A lost Mac.** Tell the operator at once, so that they revoke it. Do not wait until
+  a new one replaces it.
 - **The clock.** Keep it set automatically (System Settings > General > Date &
   Time). New work stops when it is about 3 minutes off in either direction, because
   commands then look out of date. At 5 minutes the control plane refuses every
@@ -175,6 +189,10 @@ published.
 GitHub and the registries are inspected. Anthropic is not. Your GitHub token stays
 on the Mac: the microVM holds a placeholder that the filter replaces on requests
 to GitHub.
+
+What the factory protects, how, and which gaps are known is in the
+[security document](https://github.com/foobatman/mindstack-factory-control-plane/blob/main/docs/security.md),
+in the control plane repository, for both.
 
 ## Differences from the spec
 

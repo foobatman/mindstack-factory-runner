@@ -219,7 +219,7 @@ func setupSteps(ctx context.Context, dir config.Dir) (running bool, err error) {
 	fmt.Println("approved:", strings.Join(cfg.Repos, ", "))
 
 	step("GitHub token")
-	github, err := dir.Secret(runner.GitHubToken)
+	github, err := runner.TokenFor(dir, cfg.Repos[0])
 	if err != nil {
 		return running, err
 	}
@@ -397,7 +397,8 @@ func notifyApproval(log *slog.Logger) func() {
 	return func() { notify(log, approvedText) }
 }
 
-// notifyAlert tells the owner that this Mac is not connected any more.
+// notifyAlert tells the owner that this Mac was approved or is not connected any
+// more.
 func notifyAlert(log *slog.Logger) func(uplink.Alert) {
 	return func(a uplink.Alert) {
 		if text := alertText(a); text != "" {
@@ -410,6 +411,8 @@ func alertText(a uplink.Alert) string {
 	switch a {
 	case uplink.AlertRevoked:
 		return "The control plane disconnected this Mac. Run: factory runner status"
+	case uplink.AlertApproved:
+		return "This Mac was approved and can now get tasks. To check: factory runner status"
 	case uplink.AlertDuplicate:
 		return "Another runner took over this Mac's connection. Run: factory runner status"
 	}

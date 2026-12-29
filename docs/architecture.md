@@ -17,8 +17,8 @@ The runner opens no port. Commands arrive as JSON files in
 
 ## The control plane link
 
-`factory runner enroll` makes a device key and exchanges a one-time code for a
-runner ID and the key that signs commands. The code and all later traffic need
+`factory runner enroll` first has the server prove that it is the right control plane,
+then makes a device key and exchanges a one-time code for a runner ID. The code and all later traffic need
 https, except to a control plane on the same Mac. `internal/uplink` then does
 the rest. Every request is signed with the device key (`protocol.SignRequest`),
 enrolling too, with an empty runner ID. Request and command signatures each start
@@ -29,6 +29,18 @@ The messages, limits and codes are in `protocol/`, which both sides import:
 command (`Ack`) is refused. Code decides; text is only for people. Commands are
 decoded strictly, everything else leniently.
 
+- **The right control plane.** `enroll` sends a random nonce to `/v1/runner/hello`. The
+  answer has the server's public key, its own address, and a signature over both the
+  address and the nonce. The key must be the one that `-key` names (its whole SHA-256,
+  `protocol.KeyPin`) or that is built in, and the address the one that was called, so a
+  server elsewhere cannot pass on the real one's answer. Only then is the code sent. The
+  key that was proved is the one saved for checking commands, and an enrollment reply
+  that names another is refused. The request names the proved key too, under the Mac's
+  signature, so a control plane refuses one that a server with another key passed on. There is no default address: any program can listen on
+  a port of this Mac.
+- **Approval.** While a reply to a sync says `awaiting_approval`, everything else in it is
+  ignored, the lease is not renewed and the runner asks every 5 seconds. The state is
+  in the status file, so the owner is told of the approval after a restart too.
 - **Enrolling again after a lost reply.** The key, the address and a hash of the
   code are saved as `secrets/pending-enrollment` before the call. The same code
   and address use the same key, and the control plane then gives the same answer.
@@ -111,7 +123,14 @@ decoded strictly, everything else leniently.
   the GitHub token can reach. The runner cannot tell who approved. A runner from
   before this command answers `refused_command`.
 - A command from the control plane cannot touch a task started on this Mac, and
-  such tasks are never reported to it.
+  such tasks are never reported to it. Its `drain` stops its own tasks from starting
+  and no others.
+- One turn reports at most 2,000 progress events (`maxProgress`), then a warning. The
+  rest is in the trace on the Mac. Questions and results always pass.
+- A task gets its repository's own GitHub token (`runner.RepoToken`), or else the
+  general one. `repo remove` deletes the repository's own.
+  A task checks the approval at each start of its microVM, so it does not then go on
+  with the general token.
 - A revoked runner stops the control plane's tasks and forgets it. So does
   `factory runner unenroll`, after asking the control plane to revoke it: a running runner stops those tasks, and one that
   was not running stops them when it next starts. After a revocation the status

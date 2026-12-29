@@ -1,6 +1,7 @@
 package uplink
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -34,12 +35,48 @@ type server struct {
 	syncs    []protocol.SyncRequest
 	// hook, if set, answers a signed request itself and reports that it did.
 	hook func(w http.ResponseWriter, path string, body []byte) bool
+	// hello, if set, answers the challenge instead.
+	hello http.HandlerFunc
 }
+
+// proof is what the control plane with this key answers to a challenge.
+func proof(key *ecdsa.PrivateKey, address, nonce string) protocol.HelloResponse {
+	public, err := protocol.MarshalPublicKey(&key.PublicKey)
+	if err != nil {
+		panic(err)
+	}
+	signature, err := ecdsa.SignASN1(rand.Reader, key, protocol.HelloDigest(address, nonce))
+	if err != nil {
+		panic(err)
+	}
+	return protocol.HelloResponse{ControlKey: public, Address: address, Signature: signature}
+}
+
+// answerHello proves that a control plane has the key, at whichever address it
+// was called.
+func answerHello(w http.ResponseWriter, r *http.Request, body []byte, key *ecdsa.PrivateKey) {
+	var in protocol.HelloRequest
+	json.Unmarshal(body, &in)
+	json.NewEncoder(w).Encode(proof(key, "http://"+r.Host, in.Nonce))
+}
+
+func pinOf(key *ecdsa.PrivateKey) string { return protocol.KeyPin(proof(key, "", "").ControlKey) }
+
+func (s *server) pin() string { return pinOf(s.key) }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if r.URL.Path == protocol.PathHello {
+		if s.hello != nil {
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			s.hello(w, r)
+			return
+		}
+		answerHello(w, r, body, s.key)
+		return
+	}
 	if r.URL.Path == protocol.PathEnroll {
 		var in protocol.EnrollRequest
 		json.Unmarshal(body, &in)
@@ -183,10 +220,10 @@ func TestLink(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if _, err := Enroll(ctx, dir, web.URL, "wrong", "test"); err == nil {
+	if _, err := Enroll(ctx, dir, web.URL, s.pin(), "wrong", "test"); err == nil {
 		t.Fatal("a wrong code enrolled")
 	}
-	if _, err := Enroll(ctx, dir, web.URL, "good-code", "test"); err != nil {
+	if _, err := Enroll(ctx, dir, web.URL, s.pin(), "good-code", "test"); err != nil {
 		t.Fatal(err)
 	}
 

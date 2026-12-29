@@ -134,7 +134,7 @@ func TestClockRefusalSaysHowFar(t *testing.T) {
 	if err := Remove(dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Enroll(context.Background(), dir, url, "good-code", "test"); err == nil || !strings.Contains(err.Error(), "clock is 7 minutes ahead") {
+	if _, err := Enroll(context.Background(), dir, url, s.pin(), "good-code", "test"); err == nil || !strings.Contains(err.Error(), "clock is 7 minutes ahead") {
 		t.Errorf("enroll: %v", err)
 	}
 }

@@ -7,8 +7,9 @@ import "time"
 const Version = 1
 
 // The control plane's runner endpoints. Every connection is made by the runner,
-// and every request is signed: see SignRequest.
+// and every request but the first is signed: see SignRequest.
 const (
+	PathHello    = "/v1/runner/hello"
 	PathEnroll   = "/v1/runner/enroll"
 	PathSync     = "/v1/runner/sync"
 	PathEvents   = "/v1/runner/events"
@@ -23,7 +24,10 @@ const (
 	// MaxEnrollBytes is the largest enrollment request. Anyone can send one, so
 	// it is small.
 	MaxEnrollBytes = 8 << 10
-	MaxEventsBatch = 100
+	// MaxPendingBytes is the largest request from a runner that nobody has
+	// approved yet.
+	MaxPendingBytes = 8 << 10
+	MaxEventsBatch  = 100
 	// MaxEventBytes is the largest single event. A larger one is replaced by a
 	// warning rather than blocking the events behind it.
 	MaxEventBytes = 64 << 10
@@ -52,6 +56,9 @@ type EnrollRequest struct {
 	Name      string `json:"name"`
 	Version   string `json:"version"`
 	Protocol  int    `json:"protocol"`
+	// ControlPin is the KeyPin of the server the runner means to join. As it is
+	// signed, a server that passes the request on is found out by the real one.
+	ControlPin string `json:"control_pin"`
 }
 
 // EnrollResponse tells the runner who it is and which key signs its commands.
@@ -61,6 +68,10 @@ type EnrollResponse struct {
 	ControlKey []byte `json:"control_key"` // PKIX DER
 	// Replaced is the name of the Mac this one took the place of, if any.
 	Replaced string `json:"replaced,omitempty"`
+	// AwaitingApproval means that the runner gets no work until an operator has
+	// compared the fingerprint of its key. Replaced then says what approving it
+	// will replace.
+	AwaitingApproval bool `json:"awaiting_approval,omitempty"`
 }
 
 // LiveTask is a task the runner still holds: it has a slot, is queued or paused
@@ -95,6 +106,8 @@ type SyncResponse struct {
 	// LeaseSeconds is how long the runner may go on with the control plane's
 	// tasks without another sync. The runner counts from when it sent this one.
 	LeaseSeconds int `json:"lease_seconds"`
+	// AwaitingApproval is as in EnrollResponse. There are no commands then.
+	AwaitingApproval bool `json:"awaiting_approval,omitempty"`
 }
 
 // EventsRequest reports numbered events for one task, in order.
