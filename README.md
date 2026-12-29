@@ -132,8 +132,11 @@ is enough.
 the code; `-yes` skips the question, which a script needs. If the reply is lost, run
 the same command again.
 
-**Your Mac then waits for approval** and gets no tasks. `enroll` and
-`factory runner status` print the fingerprint of this Mac's key. Read it to the
+**Your first Mac is then connected.** If it says that the code was already used, and you did
+not use it, tell the operator at once.
+
+**A Mac that replaces another one waits for approval** and gets no tasks. `enroll` and
+`factory runner status` then print the fingerprint of this Mac's key. Read it to the
 operator in person or on a call, not in the chat or mail that the code came in:
 whoever could take the code there could also change the fingerprint. A notification
 appears once they have approved it. They have one day.
