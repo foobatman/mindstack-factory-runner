@@ -16,6 +16,12 @@ it with a control plane. Slack and Linear are not built yet. The task breakdown 
 - To build from source: Go 1.24 or later and the Xcode command line tools: `brew install go`, `xcode-select --install`
 - About 20 GB of free disk and a Claude subscription
 
+## Both parts on your own Mac
+
+[docs/local-setup.md](docs/local-setup.md) sets up the runner and the control plane from
+`main` in two terminal tabs. You can also open Claude Code in this folder and ask it to
+"set up the control plane and the runner in two tabs".
+
 ## Tests
 
 `make test` runs the unit tests. `make integration` boots real microVMs and

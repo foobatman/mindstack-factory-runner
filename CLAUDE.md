@@ -11,6 +11,10 @@ built yet.
 Read [docs/architecture.md](docs/architecture.md) before changing how tasks run,
 and [docs/tasks.md](docs/tasks.md) for what is done and what comes next.
 
+**Asked to set up, update or start the runner and the control plane on the developer's
+own Mac?** Follow [docs/local-setup.md](docs/local-setup.md), and keep to what it leaves to
+the developer. The rest of this file is about changing the code.
+
 ## 1. Find out what this machine can do
 
 ```sh
