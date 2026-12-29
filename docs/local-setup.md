@@ -19,7 +19,7 @@ their questions with `-yes` or a pipe, and do not read the tab while a secret is
 - Sign in to Claude, and paste the GitHub token.
 - Choose which repositories the runner may work on.
 - Say yes to connecting the Mac (`runner enroll`).
-- Compare the fingerprint and approve the Mac (`runner approve`).
+- If the Mac waits for approval: compare the fingerprint and approve it (`runner approve`).
 
 Never open or print anything in `~/.mindstack-factory/secrets` or
 `~/.mindstack-factory-control-plane`. Ask before you stop a runner or a control plane
@@ -117,9 +117,11 @@ with the developer's name:
 
 It prints a command for a Mac that has the runner, `factory runner enroll -url ... -key ... CODE`.
 The developer runs that in the `runner` tab, **starting with `./factory-runner enroll`**, and
-answers its question. The runner
-then prints a `runner approve` command with this Mac's fingerprint. The developer runs that in
-the control plane's folder, starting with `./factory-control-plane`, and answers too.
+answers its question.
+
+If the name has a connected Mac already, the new one waits and prints a `runner approve` command
+with this Mac's fingerprint. The developer runs that in the control plane's folder, starting with
+`./factory-control-plane`, and answers too. Control planes up to v0.1.1 ask this of every Mac.
 
 ## 5. Start the runner and check
 
