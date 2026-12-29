@@ -278,7 +278,10 @@ func TestEarlierLargerDiskStillMounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { old.Stop(context.Background()) })
-	guest(t, old, claude.User, "echo kept > /task/work/repo/note", "", nil)
+	root(t, old, claude.PrepareScript) // makes the folders, as for a task
+	if out, code := guest(t, old, claude.User, "echo kept > /task/work/repo/note", "", nil); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
 	if err := old.Stop(context.Background()); err != nil {
 		t.Fatal(err)
 	}
