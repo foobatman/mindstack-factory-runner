@@ -14,6 +14,7 @@
 
 - Control plane only. The page never shows, sends or logs the fingerprint of a waiting Mac: the owner types it.
 - A person approves only a Mac enrolled with their own code. Five wrong fingerprints in 15 minutes stop further tries.
+- Needs runner #16 and control plane #7 merged: they add the one line that installs, connects and starts a runner. Use the control plane's own text for it, never a second copy.
 - Approving a second Mac replaces the first; the page says so, and how many tasks stop, before the last click.
 
 ## Review Focus
@@ -27,12 +28,12 @@
 ### Task 1: API
 
 **Files:** Create `internal/web/mac.go`, `mac_test.go`.
-**Produces:** `POST /api/mac/code -> {command, expires, local_only, replaces:{name,tasks}|null}`; `POST /api/mac/check {fingerprint} -> {name, version, replaces}`; `POST /api/mac/approve {fingerprint}`.
+**Produces:** `POST /api/mac/code -> {install, command, expires, local_only, replaces:{name,tasks}|null}`; `POST /api/mac/check {fingerprint} -> {name, version, replaces}`; `POST /api/mac/approve {fingerprint}`.
 
 - [ ] Tests: `TestApproveOwnMac`, `TestCannotApproveAnothers`, `TestFingerprintTriesAreLimited`, `TestNoResponseHoldsAFingerprint`.
-- [ ] Implement; build the command with the same quoting as `enroll-code` (move `shellWord` to `internal/store` or a small shared package). `make test`. Commit.
+- [ ] Implement; `install` is the one line for a Mac without the runner, `command` the `factory runner enroll` line for one that has it. Build both with the code and quoting of `enroll-code` (move `installer` and `shellWord` to `internal/store` or a small shared package). `make test`. Commit.
 
 ### Task 2: Page and docs
 
-- [ ] Screen 2: command with a copy button, then a field "Type the code your Mac shows" and "Approve this Mac".
+- [ ] Screen 2: the one line with a copy button, "Already have Mindstack on this Mac?" which shows the shorter command, then a field "Type the code your Mac shows" and "Approve this Mac".
 - [ ] `docs/enrolling.md`, `docs/security.md` (approval by the signed-in owner, what a stolen password now allows), `CLAUDE.md` unchanged rule. `make test`. Commit.

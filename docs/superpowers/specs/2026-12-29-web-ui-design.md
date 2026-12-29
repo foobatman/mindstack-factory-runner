@@ -18,7 +18,8 @@ code project and no wording assumes a terminal.
 - Attach files to a task and download the files it makes.
 - Connect a Mac from the page.
 
-Not goals: an installer for non-developers (v1 is for Macs already set up), agents and
+Not goals: an app to install without the Terminal (connecting a Mac is one pasted line, which
+installs, connects and starts the runner), agents and
 skills, Linear, Slack, Codex, hosting.
 
 ## Approaches
