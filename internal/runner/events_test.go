@@ -194,6 +194,36 @@ func TestARestartIsLogged(t *testing.T) {
 }
 
 // What is cut short is masked first: half a token fits no pattern.
+// Wherever error output is cut, no part of a token may be left at the start.
+func TestErrorOutputIsMaskedBeforeTheCut(t *testing.T) {
+	for name, after := range map[string]int{"in the message": maxStderrText - 5, "in the file": maxStderr - 5, "in the buffer": 2*maxStderr - 5} {
+		t.Run(name, func(t *testing.T) {
+			f := &fake{claude: func(_ *fake, e sandbox.ExecSpec) (int, error) {
+				io.WriteString(e.Stderr, strings.Repeat("x", maxStderr)+token)
+				for left := after; left > 0; left -= 1000 { // as a program writes it
+					io.WriteString(e.Stderr, strings.Repeat("y", min(left, 1000)))
+				}
+				return 1, nil
+			}}
+			m := setup(t, f, time.Second)
+			if err := m.Handle(start("t1")); err != nil {
+				t.Fatal(err)
+			}
+			wait(t, m, "t1", Failed)
+			if s := events(m, "t1"); strings.Contains(s, "test-token") || strings.Contains(s, "value") || !strings.Contains(s, "yyyy") {
+				t.Error("part of the token is in the log")
+			}
+			b, err := os.ReadFile(m.Dir.Path("traces", "t1", "stderr-001.log"))
+			if err != nil || strings.Contains(string(b), "value") || !strings.HasSuffix(string(b), "yyyy") {
+				t.Errorf("part of the token is in the file: %v", err)
+			}
+			if len(b) > maxStderr {
+				t.Errorf("kept %d bytes", len(b))
+			}
+		})
+	}
+}
+
 func TestSecretsAreMaskedBeforeTheCut(t *testing.T) {
 	f := &fake{claude: func(_ *fake, e sandbox.ExecSpec) (int, error) {
 		io.WriteString(e.Stdout, use("a", "Bash", fmt.Sprintf("{\"command\":%q}", strings.Repeat("x", maxDetail-12)+" "+token)))

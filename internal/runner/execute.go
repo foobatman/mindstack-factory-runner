@@ -476,8 +476,9 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 	})
 	pw.Close()
 	<-read
-	m.saveStderr(t, red.String(string(stderr)))
-	stderr = stderr[max(0, len(stderr)-maxStderrText):]
+	errText := lastOf(stderr.masked(red), maxStderr)
+	m.saveStderr(t, errText)
+	errText = lastOf(errText, maxStderrText)
 	turn.Text = red.String(turn.Text)
 	for i := range turn.Questions {
 		// Every string in a question comes from the guest.
@@ -502,7 +503,7 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 		m.mu.Unlock()
 	}
 	// This comes with a failed result, which does not give the reason.
-	if t.SessionID != "" && !turn.Begun && turn.Outcome != claude.Done && claude.ConversationLost(string(stderr)) {
+	if t.SessionID != "" && !turn.Begun && turn.Outcome != claude.Done && claude.ConversationLost(errText) {
 		return turn, errConversationLost
 	}
 	if turn.Outcome != "" {
@@ -511,11 +512,11 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		return turn, fmt.Errorf("run passed its %s limit", m.RunLength)
 	}
-	if in.answer() && claude.AnswerTaken(string(stderr)) {
+	if in.answer() && claude.AnswerTaken(errText) {
 		turn.Begun = true
 		return turn, errAnswerTaken
 	}
-	return turn, fmt.Errorf("claude ended without a result (exit %d, %v): %s", code, execErr, red.String(string(stderr)))
+	return turn, fmt.Errorf("claude ended without a result (exit %d, %v): %s", code, execErr, errText)
 }
 
 // steps counts what one turn has reported.
@@ -576,15 +577,34 @@ func stderrName(turn int) string { return fmt.Sprintf("stderr-%03d.log", turn) }
 func streamName(turn int) string { return fmt.Sprintf("stream-%03d.jsonl", turn) }
 
 // tail keeps the last part of what is written to it.
-type tail []byte
+type tail struct {
+	kept    []byte
+	trimmed bool
+}
 
 // Write implements io.Writer.
 func (t *tail) Write(p []byte) (int, error) {
-	*t = append(*t, p...)
-	if n := len(*t); n > 2*maxStderr { // seldom, as it copies
-		*t = append(tail(nil), (*t)[n-maxStderr:]...)
+	t.kept = append(t.kept, p...)
+	if n := len(t.kept); n > 2*maxStderr { // seldom, as it copies
+		t.kept, t.trimmed = append([]byte(nil), t.kept[n-maxStderr:]...), true
 	}
 	return len(p), nil
+}
+
+// masked returns what was kept without its secrets. Where it was trimmed, it can
+// begin with the rest of one, which fits no pattern: its first part is left out.
+func (t *tail) masked(red *redact.Redactor) string {
+	const longest = 4096 // bytes of a secret, such as a private key
+	s := red.String(string(t.kept))
+	if t.trimmed {
+		s = s[min(len(s), longest):]
+	}
+	return s
+}
+
+// lastOf returns the last n bytes of s, without half a character.
+func lastOf(s string, n int) string {
+	return strings.ToValidUTF8(s[max(0, len(s)-n):], "")
 }
 
 // saveTranscripts copies Claude's conversation out for the trace folder. The

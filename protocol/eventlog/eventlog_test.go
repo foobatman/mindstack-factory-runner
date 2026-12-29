@@ -122,8 +122,9 @@ func TestWordsOfTheRunner(t *testing.T) {
 		protocol.Event{Type: protocol.EventFailed, Source: protocol.SourceRunner, Text: "one"},
 		protocol.Event{Type: protocol.EventWarning, Text: "old"},
 		protocol.Event{Type: protocol.EventFailed, Source: protocol.SourceControlPlane, Text: "two"},
-		protocol.Event{Type: protocol.EventClaude, Source: protocol.SourceRunner, Text: "three"})
-	if strings.Count(out, "the Mac says: ") != 2 || !strings.Contains(out, "says: one") || !strings.Contains(out, "says: old") {
+		protocol.Event{Type: protocol.EventClaude, Source: protocol.SourceRunner, Text: "three"},
+		protocol.Event{Type: protocol.EventNotice, Source: protocol.SourceRunner, Text: "four"})
+	if strings.Count(out, "the Mac says: ") != 3 || !strings.Contains(out, "says: four") || !strings.Contains(out, "says: one") || !strings.Contains(out, "says: old") {
 		t.Error(out)
 	}
 }

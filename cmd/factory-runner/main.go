@@ -336,7 +336,7 @@ func watch(ctx context.Context, dir config.Dir, id string, asJSON bool, out io.W
 			switch {
 			case e.Type == protocol.EventQuestion:
 				p.Status("answer with: factory runner task answer " + id)
-			case e.Type == protocol.EventFailed && e.Turn > 0:
+			case e.Type == protocol.EventFailed && e.Code == protocol.FailClaude && e.Turn > 0:
 				p.Status(fmt.Sprintf("Claude's raw output: factory runner task raw -turn %d %s", e.Turn, id))
 			}
 			return failed == nil

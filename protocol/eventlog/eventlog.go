@@ -57,7 +57,7 @@ func (p *Printer) Print(e protocol.Event) error {
 		}
 	case protocol.EventPullRequest:
 		text = line(e.URL)
-	case protocol.EventWarning, protocol.EventFailed, protocol.EventStopped:
+	case protocol.EventNotice, protocol.EventWarning, protocol.EventFailed, protocol.EventStopped:
 		if p.FromRunner != nil && e.Source != protocol.SourceControlPlane {
 			text = p.FromRunner(text)
 		}
