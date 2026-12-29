@@ -265,6 +265,32 @@ func TestTasksDoNotShare(t *testing.T) {
 	}
 }
 
+// Releases before this one made larger task disks. Tasks that have one go on.
+func TestEarlierLargerDiskStillMounts(t *testing.T) {
+	volume := newVolume(t)
+	network, err := sandbox.NetworkFor("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := provider.Create(context.Background(), sandbox.Spec{Name: "mf-test-" + random(), Volume: volume,
+		CPUs: config.TaskCPUs, MemoryMiB: config.TaskMemoryMiB, DiskMiB: 2 * config.TaskDiskMiB, Network: network})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { old.Stop(context.Background()) })
+	root(t, old, claude.PrepareScript) // makes the folders, as for a task
+	if out, code := guest(t, old, claude.User, "echo kept > /task/work/repo/note", "", nil); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if err := old.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	now := boot(t, volume, "")
+	if out, _ := guest(t, now, claude.User, "cat /task/work/repo/note", "", nil); !strings.Contains(out, "kept") {
+		t.Errorf("the file on the earlier disk was lost: %q", out)
+	}
+}
+
 //go:embed testdata/model.py
 var model []byte
 

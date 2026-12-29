@@ -23,7 +23,11 @@ const (
 	MaxTasksSmallMac = 4
 	TaskMemoryMiB    = 4096
 	TaskCPUs         = 2
-	TaskDiskMiB      = 40 * 1024
+	TaskDiskMiB      = 20 * 1024
+	// What tasks always leave the Mac: see MaxTasks and FreeDiskMiB.
+	MemoryReserveMiB = 8 * 1024
+	CPUReserve       = 2
+	DiskReserveMiB   = 20 * 1024
 	MaxRunLength     = 2 * time.Hour
 	DefaultRunLength = time.Hour
 	QuestionHold     = 5 * time.Minute
@@ -33,12 +37,17 @@ const (
 	MaxQueued        = 50
 )
 
-// MaxTasks is the slot limit for a Mac with the given memory.
-func MaxTasks(totalMiB uint64) int {
+// MaxTasks is the slot limit for a Mac with the given memory and cores. Running
+// tasks' limits together leave it MemoryReserveMiB and CPUReserve, because a
+// microVM takes its memory as it goes, long after it has started. One task may
+// always run, so that a small Mac is of some use.
+func MaxTasks(totalMiB uint64, cpus int) int {
+	release := MaxTasksSmallMac
 	if totalMiB >= 32*1024 {
-		return MaxTasksLargeMac
+		release = MaxTasksLargeMac
 	}
-	return MaxTasksSmallMac
+	memory := int((max(totalMiB, MemoryReserveMiB) - MemoryReserveMiB) / TaskMemoryMiB)
+	return max(1, min(release, memory, (cpus-CPUReserve)/TaskCPUs))
 }
 
 // Config is the developer-editable part of the runner's settings.
@@ -48,8 +57,8 @@ type Config struct {
 }
 
 // Slots is the effective running-task limit.
-func (c Config) Slots(totalMiB uint64) int {
-	max := MaxTasks(totalMiB)
+func (c Config) Slots(totalMiB uint64, cpus int) int {
+	max := MaxTasks(totalMiB, cpus)
 	if c.TaskLimit > 0 && c.TaskLimit < max {
 		return c.TaskLimit
 	}

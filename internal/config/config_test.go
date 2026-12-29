@@ -7,15 +7,21 @@ import (
 	"testing"
 )
 
+// The tasks' limits together leave the Mac its reserve, and one may always run.
 func TestLimits(t *testing.T) {
-	if MaxTasks(32*1024) != 8 || MaxTasks(16*1024) != 4 {
-		t.Fatal("wrong limits")
+	for _, c := range []struct{ gib, cpus, want int }{
+		{16, 10, 2}, {32, 12, 5}, {32, 14, 6}, {64, 20, 8}, {64, 10, 4}, {24, 8, 3},
+		{8, 8, 1}, {4, 2, 1}, {16, 1, 1},
+	} {
+		if got := MaxTasks(uint64(c.gib)*1024, c.cpus); got != c.want {
+			t.Errorf("%d GiB, %d cores: %d slots, want %d", c.gib, c.cpus, got, c.want)
+		}
 	}
-	if (Config{TaskLimit: 100}).Slots(16*1024) != 4 {
-		t.Fatal("config raised the release limit")
+	if (Config{TaskLimit: 100}).Slots(16*1024, 10) != 2 {
+		t.Error("config raised the release limit")
 	}
-	if (Config{TaskLimit: 1}).Slots(64*1024) != 1 {
-		t.Fatal("config could not lower the limit")
+	if (Config{TaskLimit: 1}).Slots(64*1024, 20) != 1 {
+		t.Error("config could not lower the limit")
 	}
 }
 
