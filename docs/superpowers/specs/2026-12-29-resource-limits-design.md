@@ -6,7 +6,7 @@ No task, and no set of tasks, may use so much memory, CPU or disk that the Mac s
 
 ## What holds already
 
-Each microVM has 2 virtual CPUs, 4 GiB of memory and a 40 GiB task disk, set when it is made
+Each microVM has 2 virtual CPUs, 4 GiB of memory and a 20 GiB task disk (40 GiB until the owner lowered it), set when it is made
 (`msb.Create`). The guest cannot go beyond the first two.
 
 ## What is missing
@@ -34,5 +34,5 @@ The project's coordinator picked 1 for the owner; the numbers are constants in `
 
 ## Not covered
 
-A running task can still fill the disk, up to its 40 GiB. Deleting old task disks is task C7.
+A running task can still fill the disk, up to its 20 GiB. Deleting old task disks is task C7.
 The two-hour and 4 GiB build and sign-in microVMs are started by the developer and not counted.

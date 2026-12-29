@@ -18,7 +18,7 @@ it with a control plane. Slack and Linear are not built yet. The task breakdown 
 
 ## Limits that protect your Mac
 
-Each task runs in a microVM with 2 cores, 4 GB of memory and a disk of its own of up to 40 GB.
+Each task runs in a microVM with 2 cores, 4 GB of memory and a disk of its own of up to 20 GB.
 Running tasks together leave your Mac 8 GB of memory and 2 cores, so a 16 GB Mac runs 2 at
 once and a 32 GB Mac at most 6. One task always runs, also on a smaller Mac. No task starts
 while less than 20 GB of disk is free. `factory runner doctor` shows the number of task slots

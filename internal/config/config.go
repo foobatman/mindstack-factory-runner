@@ -23,7 +23,7 @@ const (
 	MaxTasksSmallMac = 4
 	TaskMemoryMiB    = 4096
 	TaskCPUs         = 2
-	TaskDiskMiB      = 40 * 1024
+	TaskDiskMiB      = 20 * 1024
 	// What tasks always leave the Mac: see MaxTasks and FreeDiskMiB.
 	MemoryReserveMiB = 8 * 1024
 	CPUReserve       = 2

@@ -12,6 +12,7 @@ type Spec struct {
 	Name        string
 	Volume      string // named task volume, mounted at TaskMount; empty for none
 	CPUs        int
+	DiskMiB     int // size of a new task volume; 0 for the release's size
 	MemoryMiB   int
 	Network     Network
 	GitHubToken string // never enters the guest; a placeholder does

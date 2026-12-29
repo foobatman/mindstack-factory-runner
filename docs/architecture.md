@@ -276,7 +276,7 @@ away from the commands Claude runs. The scrub needs `bubblewrap` in the image.
 | No host folder in the guest | `msb.Create` | `TestChecks` |
 | A task cannot use more than 2 cores and 4 GiB | `msb.Create` | Not checked |
 | Running tasks leave the Mac 8 GiB and 2 cores (one task may always run) | `config.MaxTasks` | `TestLimits`, `TestRunningTasksStayWithinTheMac` |
-| No task starts on a disk with less than 20 GiB free. A running one can still fill its 40 GiB | `runner.scheduleLocked` | `TestLowDiskHoldsTasks` |
+| No task starts on a disk with less than 20 GiB free. A running one can still fill its 20 GiB (one made by an earlier release, 40 GiB) | `runner.scheduleLocked` | `TestLowDiskHoldsTasks` |
 | Deny-by-default network | `sandbox/network.go`, `msb.network` | `TestChecks` |
 | Only listed names can be looked up, so DNS carries nothing out | `msb.network` | `TestChecks` |
 | GitHub token added outside the guest | `msb.Create` | `TestChecks`, `verify -repo` |
