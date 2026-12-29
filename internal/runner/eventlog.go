@@ -15,6 +15,7 @@ import (
 	"slices"
 	"unicode/utf8"
 
+	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/protocol"
 )
 
@@ -59,10 +60,10 @@ func partial(name string) bool {
 	return err == nil && last[0] != '\n'
 }
 
-// readEvents calls next for each readable event of a task until it returns
+// ReadEvents calls next for each readable event of a task until it returns
 // false. A task with no log has no events.
-func (m *Manager) readEvents(id string, next func(protocol.Event) bool) error {
-	f, err := os.Open(m.Dir.Path("traces", id, "events.jsonl"))
+func ReadEvents(dir config.Dir, id string, next func(protocol.Event) bool) error {
+	f, err := os.Open(dir.Path("traces", id, "events.jsonl"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -88,7 +89,7 @@ func (m *Manager) readEvents(id string, next func(protocol.Event) bool) error {
 
 // lastEvent is the highest event number in a task's log.
 func (m *Manager) lastEvent(id string) (n int) {
-	err := m.readEvents(id, func(e protocol.Event) bool {
+	err := ReadEvents(m.Dir, id, func(e protocol.Event) bool {
 		n = max(n, e.N)
 		return true
 	})

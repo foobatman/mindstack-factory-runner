@@ -43,6 +43,19 @@ type Input struct {
 // sent without a prompt.
 func (in Input) answer() bool { return in.QuestionID != "" && in.Text == "" }
 
+// reason says why Claude is started with the input.
+func (in Input) reason(t *Task) protocol.Code {
+	switch {
+	case in.answer():
+		return protocol.StartAnswer
+	case in.Begun || in.QuestionID != "":
+		return protocol.StartResumed
+	case t.First:
+		return protocol.StartNew
+	}
+	return protocol.StartMessage
+}
+
 // resume is the input for running a turn again that was cut short. killed says
 // that it ended without a result.
 //

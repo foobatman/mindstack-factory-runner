@@ -33,6 +33,16 @@ const (
 	// stay far below it, but any program in the guest can print more.
 	maxProgress  = 2000
 	maxEventText = 8000
+	// maxDetail is how much of a command or path an event tells.
+	maxDetail   = 200
+	maxToolName = 100
+	// maxPullRequests is how many addresses of pull requests one turn may report.
+	// They do not count as progress, so that a long turn's is not left out.
+	maxPullRequests = 20
+	// maxStderr is how much of a turn's error output is kept, from its end, and
+	// maxStderrText how much of it an error quotes.
+	maxStderr     = 1 << 20
+	maxStderrText = 4096
 )
 
 func vmName(id string) string     { return vmPrefix + id }
@@ -86,11 +96,19 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 	github := m.githubToken[id]
 	m.mu.Unlock()
 
-	fail := func(err error) {
+	notice := func(code protocol.Code, text string) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if t := m.tasks[id]; t != nil && !r.stopped {
+			m.emitLocked(t, protocol.Event{Type: protocol.EventNotice, Code: code, Text: text})
+			m.saveLocked(t)
+		}
+	}
+	fail := func(code protocol.Code, err error) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if t := m.tasks[id]; t != nil && !r.stopped && !r.paused && ctx.Err() == nil {
-			m.failLocked(t, err.Error())
+			m.failLocked(t, code, err.Error())
 		}
 	}
 
@@ -99,7 +117,7 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 		err = errors.New("no Claude sign-in on the Mac: run factory runner login on it, then send the task a message to retry")
 	}
 	if err != nil {
-		fail(err)
+		fail(protocol.FailSignIn, err)
 		return
 	}
 	// The approval may have been taken back since the task started, and with it the
@@ -109,35 +127,37 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 		err = fmt.Errorf("repo %s is no longer approved on the Mac: run factory runner repo add %s on it, then send the task a message to retry", t.Repo, t.Repo)
 	}
 	if err != nil {
-		fail(err)
+		fail(protocol.FailRepoNotApproved, err)
 		return
 	}
 	if github == "" {
 		if github, err = TokenFor(m.Dir, t.Repo); err != nil {
-			fail(err)
+			fail(protocol.FailMachine, err)
 			return
 		}
 	}
 	network, err := sandbox.NetworkFor(t.Profile)
 	if err != nil {
-		fail(err)
+		fail(protocol.FailMachine, err)
 		return
 	}
+	notice(protocol.NoticeMachineStarting, "starting a microVM")
 	vm, err = m.Provider.Create(boot, sandbox.Spec{
 		Name: vmName(id), Volume: volumeName(id), CPUs: config.TaskCPUs, MemoryMiB: config.TaskMemoryMiB,
 		Network: network, GitHubToken: github,
 	})
 	if err != nil {
 		vm = nil
-		fail(fmt.Errorf("start microVM: %w", err))
+		fail(protocol.FailMachine, fmt.Errorf("start microVM: %w", err))
 		return
 	}
 	var out strings.Builder
 	code, err := vm.Exec(boot, sandbox.ExecSpec{Argv: []string{"/bin/bash", "-c", claude.PrepareScript}, User: "root", Stdout: &out, Stderr: &out})
 	if err != nil || code != 0 {
-		fail(fmt.Errorf("prepare microVM: exit %d %v %s", code, err, out.String()))
+		fail(protocol.FailMachine, fmt.Errorf("prepare microVM: exit %d %v %s", code, err, out.String()))
 		return
 	}
+	notice(protocol.NoticeMachineReady, "the microVM is ready")
 
 	red := redact.New(token, github)
 	for {
@@ -179,7 +199,7 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 		t.State = Running
 		t.Attempt++
 		snapshot := *t
-		m.emitLocked(t, protocol.Event{Type: protocol.EventStarted})
+		m.emitLocked(t, protocol.Event{Type: protocol.EventStarted, Code: in.reason(t)})
 		m.saveLocked(t)
 		m.mu.Unlock()
 
@@ -214,6 +234,8 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 	// the question it has just asked. The caller starts nothing more.
 	if finished := err == nil && (turn.Outcome == claude.Done || turn.Outcome == claude.Asked); m.ctx.Err() != nil && !finished {
 		requeue()
+		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Code: protocol.WarnRunnerStopped,
+			Text: "the runner on the Mac is stopping. The task goes on when it runs again"})
 		m.queueLocked(t)
 		return false
 	}
@@ -244,11 +266,11 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 			text = "Claude's conversation was lost, so Claude no longer remembers what was said earlier in this task. " +
 				"It goes on in a new one with this message only, and is told to check the work that is there"
 		}
-		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: text})
+		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Code: protocol.WarnConversationLost, Text: text})
 		return true
 	}
 	if turn.Denials > 0 {
-		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: fmt.Sprintf("%d actions were refused", turn.Denials)})
+		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Code: protocol.WarnActionsRefused, Text: fmt.Sprintf("%d actions were refused", turn.Denials)})
 	}
 	if err != nil {
 		turn.Outcome, turn.Text = claude.Failed, err.Error()
@@ -278,21 +300,21 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 		}
 		requeue()
 		m.queueLocked(t)
-		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: "Claude usage limit reached; paused until " + m.paused.Format(time.Kitchen)})
+		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Code: protocol.WarnUsageLimit, Text: "Claude usage limit reached; paused until " + m.paused.Format(time.Kitchen)})
 		return false
 	case claude.AuthError:
 		requeue()
-		m.failLocked(t, "the Mac's Claude sign-in was refused: run factory runner login on it, then send the task a message to retry")
+		m.failLocked(t, protocol.FailSignIn, "the Mac's Claude sign-in was refused: run factory runner login on it, then send the task a message to retry")
 		return false
 	default:
 		t.Attempts++
 		requeue()
 		if t.Attempts < config.MaxAttempts {
-			m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Text: "attempt failed, retrying: " + turn.Text})
+			m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Code: protocol.WarnRetrying, Text: "attempt failed, retrying: " + turn.Text})
 			m.queueLocked(t)
 		} else {
 			t.Pending, t.First = nil, false
-			m.failLocked(t, turn.Text)
+			m.failLocked(t, protocol.FailClaude, turn.Text)
 		}
 		return false
 	}
@@ -377,7 +399,7 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 		stdin = []byte(claude.Prompt(in.Text, in.Context))
 	}
 
-	trace, err := m.openTrace(t.ID, fmt.Sprintf("stream-%03d.jsonl", t.Attempt))
+	trace, err := m.openTrace(t.ID, streamName(t.Attempt))
 	if err != nil {
 		return turn, err
 	}
@@ -396,7 +418,8 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 		defer close(read)
 		sc := bufio.NewScanner(pr)
 		sc.Buffer(make([]byte, 64<<10), maxLine)
-		size, seen, shown := 0, false, 0
+		size, seen := 0, false
+		var shown steps
 		for sc.Scan() {
 			raw := sc.Text()
 			leaked = leaked || red.Leaked(raw)
@@ -405,18 +428,15 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 				fmt.Fprintln(trace, clean)
 			}
 			before := turn.Begun
-			progress := turn.Parse([]byte(raw))
+			did := turn.Parse([]byte(raw))
 			if turn.Begun && !before {
 				m.begun(t.ID, r, turn.SessionID)
 			}
-			if progress != "" {
+			if len(did) > 0 {
 				m.mu.Lock()
 				if live := m.tasks[t.ID]; live != nil && !r.stopped {
-					if shown++; shown <= maxProgress {
-						m.emitLocked(live, protocol.Event{Type: protocol.EventProgress, Text: red.String(progress)})
-					} else if shown == maxProgress+1 {
-						m.emitLocked(live, protocol.Event{Type: protocol.EventWarning,
-							Text: fmt.Sprintf("this turn has reported %d steps; the rest of its progress is kept on the Mac only", maxProgress)})
+					for _, s := range did {
+						m.reportLocked(live, &shown, s, red)
 					}
 				}
 				m.mu.Unlock()
@@ -456,6 +476,9 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 	})
 	pw.Close()
 	<-read
+	errText := lastOf(stderr.masked(red), maxStderr)
+	m.saveStderr(t, errText)
+	errText = lastOf(errText, maxStderrText)
 	turn.Text = red.String(turn.Text)
 	for i := range turn.Questions {
 		// Every string in a question comes from the guest.
@@ -475,12 +498,12 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 	if leaked {
 		m.mu.Lock()
 		if live := m.tasks[t.ID]; live != nil {
-			m.emitLocked(live, protocol.Event{Type: protocol.EventWarning, Text: "A sign-in token appeared in Claude's output. Stop the runner on the Mac and follow the leaked sign-in steps in its README."})
+			m.emitLocked(live, protocol.Event{Type: protocol.EventWarning, Code: protocol.WarnTokenSeen, Text: "A sign-in token appeared in Claude's output. Stop the runner on the Mac and follow the leaked sign-in steps in its README."})
 		}
 		m.mu.Unlock()
 	}
 	// This comes with a failed result, which does not give the reason.
-	if t.SessionID != "" && !turn.Begun && turn.Outcome != claude.Done && claude.ConversationLost(string(stderr)) {
+	if t.SessionID != "" && !turn.Begun && turn.Outcome != claude.Done && claude.ConversationLost(errText) {
 		return turn, errConversationLost
 	}
 	if turn.Outcome != "" {
@@ -489,23 +512,99 @@ func (m *Manager) turn(ctx context.Context, r *run, vm sandbox.VM, t Task, in In
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		return turn, fmt.Errorf("run passed its %s limit", m.RunLength)
 	}
-	if in.answer() && claude.AnswerTaken(string(stderr)) {
+	if in.answer() && claude.AnswerTaken(errText) {
 		turn.Begun = true
 		return turn, errAnswerTaken
 	}
-	return turn, fmt.Errorf("claude ended without a result (exit %d, %v): %s", code, execErr, red.String(string(stderr)))
+	return turn, fmt.Errorf("claude ended without a result (exit %d, %v): %s", code, execErr, errText)
 }
 
-// tail keeps the last few kilobytes written to it.
-type tail []byte
+// steps counts what one turn has reported.
+type steps struct{ progress, pullRequests int }
+
+// reportLocked logs what Claude did, up to a limit. The caller holds m.mu.
+func (m *Manager) reportLocked(t *Task, n *steps, s claude.Step, red *redact.Redactor) {
+	if s.PullRequest != "" {
+		// Any program in the guest can name one, so only the task's own repository
+		// counts, and nothing is decided by it.
+		if protocol.ValidPullRequest(s.PullRequest, t.Repo) && n.pullRequests < maxPullRequests {
+			n.pullRequests++
+			m.emitLocked(t, protocol.Event{Type: protocol.EventPullRequest, URL: s.PullRequest})
+		}
+		return
+	}
+	if n.progress++; n.progress > maxProgress {
+		if n.progress == maxProgress+1 {
+			m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Code: protocol.WarnProgressCut,
+				Text: fmt.Sprintf("this turn has reported %d steps; the rest of its progress is kept on the Mac only", maxProgress)})
+		}
+		return
+	}
+	e := protocol.Event{Type: protocol.EventClaude, Text: red.String(s.Text)}
+	if s.Tool != nil {
+		// Masked before they are cut: half a token fits no pattern.
+		e = protocol.Event{Type: protocol.EventTool, Tool: &protocol.Tool{
+			Name: shortened(red.String(s.Tool.Name), maxToolName), Detail: shortened(red.String(s.Tool.Detail), maxDetail)}}
+		if s.Failed {
+			e.Code = protocol.ToolFailed
+		}
+	}
+	m.emitLocked(t, e)
+}
+
+func shortened(s string, n int) string {
+	if len(s) > n {
+		return cut(s, n) + "…"
+	}
+	return s
+}
+
+// saveStderr keeps a turn's error output beside its raw output, for people.
+func (m *Manager) saveStderr(t Task, text string) {
+	if text == "" {
+		return
+	}
+	f, err := m.openTrace(t.ID, stderrName(t.Attempt))
+	if err != nil {
+		m.Log.Error("saving error output", "task", t.ID, "error", err)
+		return
+	}
+	defer f.Close()
+	io.WriteString(f, text)
+}
+
+func stderrName(turn int) string { return fmt.Sprintf("stderr-%03d.log", turn) }
+func streamName(turn int) string { return fmt.Sprintf("stream-%03d.jsonl", turn) }
+
+// tail keeps the last part of what is written to it.
+type tail struct {
+	kept    []byte
+	trimmed bool
+}
 
 // Write implements io.Writer.
 func (t *tail) Write(p []byte) (int, error) {
-	*t = append(*t, p...)
-	if n := len(*t); n > 4096 {
-		*t = (*t)[n-4096:]
+	t.kept = append(t.kept, p...)
+	if n := len(t.kept); n > 2*maxStderr { // seldom, as it copies
+		t.kept, t.trimmed = append([]byte(nil), t.kept[n-maxStderr:]...), true
 	}
 	return len(p), nil
+}
+
+// masked returns what was kept without its secrets. Where it was trimmed, it can
+// begin with the rest of one, which fits no pattern: its first part is left out.
+func (t *tail) masked(red *redact.Redactor) string {
+	const longest = 4096 // bytes of a secret, such as a private key
+	s := red.String(string(t.kept))
+	if t.trimmed {
+		s = s[min(len(s), longest):]
+	}
+	return s
+}
+
+// lastOf returns the last n bytes of s, without half a character.
+func lastOf(s string, n int) string {
+	return strings.ToValidUTF8(s[max(0, len(s)-n):], "")
 }
 
 // saveTranscripts copies Claude's conversation out for the trace folder. The
@@ -546,9 +645,9 @@ func (m *Manager) openTrace(id, name string) (*os.File, error) {
 	return os.OpenFile(dir+"/"+name, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 }
 
-func (m *Manager) failLocked(t *Task, why string) {
+func (m *Manager) failLocked(t *Task, code protocol.Code, why string) {
 	t.State, t.Note = Failed, why
-	m.emitLocked(t, protocol.Event{Type: protocol.EventFailed, Text: why})
+	m.emitLocked(t, protocol.Event{Type: protocol.EventFailed, Code: code, Text: why})
 	m.saveLocked(t)
 }
 
@@ -556,17 +655,19 @@ func (m *Manager) failLocked(t *Task, why string) {
 // the log is also the outbox: see Unsent.
 func (m *Manager) emitLocked(t *Task, e protocol.Event) {
 	t.Events++
-	e.N, e.Time, e.TaskID, e.Attempt = t.Events, time.Now().UTC(), t.ID, t.Attempt
+	e.V, e.Source = protocol.EventVersion, protocol.SourceRunner
+	e.N, e.Time, e.TaskID, e.Attempt, e.Turn = t.Events, time.Now().UTC(), t.ID, t.Attempt, t.Attempt
 	if t.Remote {
 		e.Attempt = t.Claim
 	}
-	if len(e.Text) > maxEventText {
-		e.Text = e.Text[:maxEventText] + "…"
-	}
-	e.Text = redact.New().String(e.Text)
+	e.Text = shortened(redact.New().String(e.Text), maxEventText)
 	e.Questions = shorten(e.Questions)
 	if err := m.appendEvent(e); err != nil {
 		m.Log.Error("event log", "error", err)
+	}
+	// What Claude says and does stays out of the runner's own log.
+	if e.Type != protocol.EventClaude && e.Type != protocol.EventTool {
+		m.Log.Info("task event", "task", t.ID, "type", e.Type, "code", e.Code, "turn", e.Turn, "n", e.N)
 	}
 }
 

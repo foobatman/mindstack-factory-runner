@@ -88,7 +88,7 @@ func (m *Manager) pauseLocked() {
 		}
 		r.paused = true
 		r.interrupt()
-		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning,
+		m.emitLocked(t, protocol.Event{Type: protocol.EventWarning, Code: protocol.WarnLostContact,
 			Text: "paused: the Mac lost touch with the control plane. The task goes on once they are connected again"})
 		m.saveLocked(t)
 	}
@@ -123,7 +123,7 @@ func (m *Manager) Unsent(runnerID string, skip map[string]bool) (string, []proto
 	var events []protocol.Event
 	var encodeErr error
 	size := 0
-	err := m.readEvents(id, func(e protocol.Event) bool {
+	err := ReadEvents(m.Dir, id, func(e protocol.Event) bool {
 		if e.N <= sent {
 			return true
 		}
@@ -133,7 +133,8 @@ func (m *Manager) Unsent(runnerID string, skip map[string]bool) (string, []proto
 			return false
 		}
 		if len(b) > protocol.MaxEventBytes {
-			e = protocol.Event{N: e.N, Time: e.Time, TaskID: e.TaskID, Attempt: e.Attempt, Type: protocol.EventWarning,
+			e = protocol.Event{V: e.V, N: e.N, Source: e.Source, Time: e.Time, TaskID: e.TaskID, Attempt: e.Attempt, Turn: e.Turn,
+				Type: protocol.EventWarning, Code: protocol.WarnTooLarge,
 				Text: fmt.Sprintf("a %s event was too large to send; it is in the trace folder on the Mac", e.Type)}
 			b, _ = json.Marshal(e)
 		}

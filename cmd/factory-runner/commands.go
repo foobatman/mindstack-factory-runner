@@ -111,10 +111,22 @@ var commands = []command{
 				return startTask(ctx, dir, args[0], args[1], *profile, c.out)
 			}
 		}},
-	{name: "task watch", args: "<id>", takes: 1, about: "Follows a task's progress.",
-		options: plainly(func(ctx context.Context, dir config.Dir, args []string, _ console) error {
-			return watch(ctx, dir, args[0])
-		})},
+	{name: "task watch", args: "[-json] <id>", takes: 1, about: "Follows a task's events.",
+		options: func(f *flag.FlagSet) action {
+			asJSON := f.Bool("json", false, "print each event as one line of JSON, and nothing else")
+			return func(ctx context.Context, dir config.Dir, args []string, c console) error {
+				return watch(ctx, dir, args[0], *asJSON, c.out)
+			}
+		}},
+	{name: "task raw", args: "[-turn N] [-errors] <id>", takes: 1,
+		about: "Prints what Claude Code wrote in a turn of a task, to look for a fault. It holds your code.",
+		options: func(f *flag.FlagSet) action {
+			turn := f.Int("turn", 0, "which turn, as in the events (default the last)")
+			stderr := f.Bool("errors", false, "print its error output instead")
+			return func(_ context.Context, dir config.Dir, args []string, c console) error {
+				return printRaw(dir, args[0], *turn, *stderr, c.out)
+			}
+		}},
 	{name: "task send", args: `<id> "<text>"`, takes: 2, text: true, about: "Sends a follow-up to a task.",
 		options: plainly(sends(func(args []string) *protocol.Command {
 			return &protocol.Command{Type: protocol.Message, TaskID: args[0], Prompt: args[1]}
