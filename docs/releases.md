@@ -1,14 +1,12 @@
-# Installing, the background runner, and releases
+# Setup, the background runner, and releases
 
-People install and update the runner with
-[`install.sh`](https://github.com/foobatman/homebrew-factory/blob/main/install.sh) of the
-`homebrew-factory` repository, whose README says how. That repository also has the `factory`
-command, which runs `factory-runner` as `factory runner`.
+How these parts work, for people who change them. How to install, update and remove the
+runner is in the [factory README](https://github.com/foobatman/homebrew-factory#readme), and the installer is in that repository.
 
-## What the installation does
+## What setup does
 
-`install.sh` puts `factory` and `factory-runner` in `~/.local/bin` and runs `factory runner
-setup`. Setup does only what is missing, so the same command can be run again:
+The installer puts the programs in `~/.local/bin` and runs `factory runner setup`, which does
+only what is missing, so the same command can be run again:
 
 1. **Connect,** if it was given a code: first, because a code lasts 10 minutes and the image
    takes longer than some of them. Once this Mac is connected, the code is not used again.

@@ -6,14 +6,17 @@ the runner and microVM from the V1 spec. You drive it from the terminal, or enro
 it with a control plane. Slack and Linear are not built yet. The task breakdown is in
 [docs/tasks.md](docs/tasks.md).
 
-> **Status:** microVMs build and boot, and `factory runner verify` passes all 19 checks
-> on a 24 GB Apple silicon Mac. Sign-in, GitHub access with your token and a real
-> task are not tested yet.
+**To install and use it, follow the [factory README](https://github.com/foobatman/homebrew-factory#readme).** This one is
+for working on the runner: building it and running it from source.
+
+> **Status:** microVMs build and boot, `verify` passes all 19 checks on a 24 GB Apple
+> silicon Mac, and tasks on public repositories work. GitHub access with your own token is
+> not tested yet.
 
 ## You need
 
 - An Apple silicon Mac (Linux with KVM should also work)
-- To build from source: Go 1.24 or later and the Xcode command line tools: `brew install go`, `xcode-select --install`
+- Go 1.24 or later and a C compiler: `brew install go`, `xcode-select --install`
 - At least 20 GB of free disk and a Claude subscription
 
 ## Limits that protect your Mac
@@ -30,28 +33,25 @@ and the free disk.
 `main` in two terminal tabs. You can also open Claude Code in this folder and ask it to
 "set up the control plane and the runner in two tabs".
 
+## Releases
+
+[docs/releases.md](docs/releases.md) says how one is made, and what setup and the background
+runner do.
+
 ## Tests
 
 `make test` runs the unit tests. `make integration` boots real microVMs and
 checks isolation; see [CLAUDE.md](CLAUDE.md). How it works:
 [docs/architecture.md](docs/architecture.md).
 
-## Install
-
-The [factory README](https://github.com/foobatman/homebrew-factory#readme) has the one
-command that installs it, connects it and keeps it running in the background. Without a
-control plane:
+## Build
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/foobatman/homebrew-factory/main/install.sh | sh
+make build
 ```
 
-That also works on Linux with KVM, on Intel and ARM. It is then `factory runner`, and `factory runner update` updates it.
-[docs/releases.md](docs/releases.md) says what the installation does and how a release is
-made.
-
-To build from source instead, run `make build`. That makes `./factory-runner`, which the
-commands below use.
+This makes `./factory-runner`. The installed program is the same, started as
+`factory runner`.
 
 ## Set up
 
@@ -75,8 +75,7 @@ and the runner says so.
 
 ## Run a task
 
-Keep the runner up with `./factory-runner start` in its own terminal, or in the background
-with `./factory-runner background on`. Then:
+Keep the runner up with `./factory-runner start` in its own terminal. Then:
 
 ```sh
 ./factory-runner task start -profile node you/repo "Fix the date bug on the invoice page"
@@ -116,8 +115,8 @@ are under `traces/<task id>/`. They contain your code, so keep FileVault on.
 ## Connect to a control plane
 
 The control plane (a separate repository) keeps the tasks and the queue and hands
-them to your runner. Its operator gives you an installation command with a one-time code,
-which also connects a Mac that has the runner. Or, step by step:
+them to your runner. Its `enroll-code` prints a command that starts with `factory runner
+enroll`. Run it with your build:
 
 ```sh
 ./factory-runner enroll -url https://factory.example.com -key KEY XXXX-XXXX-XXXX-XXXX
