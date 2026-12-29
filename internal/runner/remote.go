@@ -44,7 +44,7 @@ func (m *Manager) Report(runnerID string) (free, limit int, live []protocol.Live
 		m.Log.Error("memory check", "error", err)
 		return 0, 0, live
 	}
-	limit = cfg.Slots(total)
+	limit = cfg.Slots(total, m.CPUs)
 	if m.draining || m.remoteDrain || time.Now().Before(m.paused) {
 		return 0, limit, live
 	}

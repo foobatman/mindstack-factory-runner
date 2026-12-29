@@ -23,8 +23,8 @@ func TestRemoteTaskIsReported(t *testing.T) {
 	wait(t, m, "t1", Idle)
 
 	free, limit, live := m.Report("r1")
-	if free != 3 || limit != 4 {
-		t.Errorf("free %d, limit %d; want 3 and 4 on a Mac with 12 GB available", free, limit)
+	if free != 2 || limit != 2 {
+		t.Errorf("free %d, limit %d; want 2 and 2 on a 16 GB Mac", free, limit)
 	}
 	// Finished, but still live until its events are saved.
 	want := protocol.LiveTask{TaskID: "t1", Attempt: 3, Lease: "lease-1"}

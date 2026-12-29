@@ -128,7 +128,7 @@ func doctor(ctx context.Context, dir config.Dir) error {
 	total, free, err := config.Memory()
 	say(err == nil && total >= 8*1024, "memory", fmt.Sprintf("%d MiB, %d MiB free", total, free))
 	cfg, err := dir.Load()
-	say(err == nil, "task slots", fmt.Sprint(cfg.Slots(total)))
+	say(err == nil, "task slots", fmt.Sprint(cfg.Slots(total, runtime.NumCPU())))
 	say(len(cfg.Repos) > 0, "approved repos", strings.Join(cfg.Repos, ", "))
 	token, _ := dir.Secret(runner.ClaudeToken)
 	say(token != "", "Claude sign-in", "")

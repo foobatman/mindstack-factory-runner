@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"runtime"
 	"slices"
 	"sort"
 	"sync"
@@ -26,6 +27,7 @@ type Options struct {
 	Log      *slog.Logger
 	// Memory reports total and available MiB.
 	Memory       func() (uint64, uint64, error)
+	CPUs         int // cores the Mac has
 	QuestionHold time.Duration
 	ExitGrace    time.Duration
 	RunLength    time.Duration
@@ -76,6 +78,9 @@ func New(ctx context.Context, o Options) (*Manager, error) {
 	}
 	if o.Memory == nil {
 		o.Memory = config.Memory
+	}
+	if o.CPUs == 0 {
+		o.CPUs = runtime.NumCPU()
 	}
 	if o.QuestionHold == 0 {
 		o.QuestionHold = config.QuestionHold
@@ -433,7 +438,7 @@ func (m *Manager) scheduleLocked() {
 		m.Log.Error("memory check", "error", err)
 		return
 	}
-	slots := cfg.Slots(total)
+	slots := cfg.Slots(total, m.CPUs)
 	for _, t := range queue {
 		// One task may always run; more need a full task's worth of free memory.
 		if len(m.active) >= slots || (len(m.active) > 0 && free < config.TaskMemoryMiB) {
