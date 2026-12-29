@@ -37,7 +37,7 @@ func TestProgressIsLimited(t *testing.T) {
 			}
 			wait(t, m, "t1", state)
 			log := events(m, "t1")
-			if n := strings.Count(log, `"type":"progress"`); n != 2000 {
+			if n := strings.Count(log, `"type":"claude"`); n != 2000 {
 				t.Errorf("%d progress events, want 2000", n)
 			}
 			if n := strings.Count(log, "rest of its progress"); n != 1 {

@@ -37,3 +37,10 @@ func TestFromRunner(t *testing.T) {
 		}
 	}
 }
+
+func TestAnswerText(t *testing.T) {
+	q := []Question{{ID: "1", Question: "Which?"}, {ID: "2", Question: "Why?"}}
+	if got := AnswerText(q, map[string][]string{"1": {"a", "b"}, "2": {"so"}}); got != "Which? a, b\nWhy? so" {
+		t.Errorf("%q", got)
+	}
+}

@@ -98,6 +98,7 @@ func New(ctx context.Context, o Options) (*Manager, error) {
 			o.Log.Warn("skipping task file", "file", e.Name(), "error", err)
 			continue
 		}
+		cutShort := t.State == Running || t.Current != nil
 		if t.State == Running {
 			t.State = Queued
 		}
@@ -111,6 +112,11 @@ func New(ctx context.Context, o Options) (*Manager, error) {
 		// An event number must not be used twice.
 		t.Events = max(t.Events, m.lastEvent(t.ID))
 		m.tasks[t.ID] = &t
+		if cutShort {
+			m.emitLocked(&t, protocol.Event{Type: protocol.EventWarning, Code: protocol.WarnRunnerStopped,
+				Text: "the runner on the Mac stopped in the middle of this task. It runs again, and the task goes on"})
+			m.saveLocked(&t)
+		}
 	}
 	if err := o.Provider.Cleanup(ctx, vmPrefix); err != nil {
 		o.Log.Warn("could not remove old microVMs", "error", err)
@@ -229,6 +235,7 @@ func (m *Manager) applyLocked(c *protocol.Command, remote bool) error {
 			return m.answerLocked(t, q.ID, answers)
 		}
 		t.Pending = append(t.Pending, Input{Text: c.Prompt, Context: c.Context})
+		m.didLocked(t, protocol.Event{Type: protocol.EventMessage, Text: c.Prompt})
 		if r == nil && t.State != Queued && t.Question == nil {
 			t.Attempts = 0
 			m.queueLocked(t)
@@ -311,7 +318,8 @@ func (m *Manager) startLocked(c *protocol.Command, existing *Task, remote bool) 
 	}
 	m.tasks[t.ID] = t
 	m.queueLocked(t)
-	m.emitLocked(t, protocol.Event{Type: protocol.EventQueued})
+	m.didLocked(t, protocol.Event{Type: protocol.EventCreated, Text: c.Prompt})
+	m.emitLocked(t, protocol.Event{Type: protocol.EventQueued, Text: "waits for a place on the Mac"})
 	return m.saveLocked(t)
 }
 
@@ -350,6 +358,7 @@ func (m *Manager) answerLocked(t *Task, id string, answers map[string][]string) 
 		}
 	}
 	t.Question = nil
+	m.didLocked(t, protocol.Event{Type: protocol.EventAnswered, QuestionID: id, Text: protocol.AnswerText(q.Questions, full)})
 	t.Pending = append([]Input{{QuestionID: id, Answers: claude.Answers(q.Questions, full)}}, t.Pending...)
 	if r := m.active[t.ID]; r != nil {
 		wake(r)
@@ -357,6 +366,14 @@ func (m *Manager) answerLocked(t *Task, id string, answers map[string][]string) 
 		m.queueLocked(t)
 	}
 	return m.saveLocked(t)
+}
+
+// didLocked logs what a person did with a task of this Mac. For its own tasks the
+// control plane does that. The caller holds m.mu.
+func (m *Manager) didLocked(t *Task, e protocol.Event) {
+	if !t.Remote {
+		m.emitLocked(t, e)
+	}
 }
 
 func wake(r *run) {

@@ -140,6 +140,15 @@ type Question struct {
 	MultiSelect bool     `json:"multi_select"` // several options may be chosen
 }
 
+// AnswerText puts the answers to a round, by question ID, in words.
+func AnswerText(questions []Question, answers map[string][]string) string {
+	var lines []string
+	for _, q := range questions {
+		lines = append(lines, q.Question+" "+strings.Join(answers[q.ID], ", "))
+	}
+	return strings.Join(lines, "\n")
+}
+
 // Event is one thing that happened to a task. Text, Tool and the questions come
 // from Claude or people and are untrusted: show them as plain text and never act on
 // them.
