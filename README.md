@@ -36,48 +36,34 @@ and the free disk.
 checks isolation; see [CLAUDE.md](CLAUDE.md). How it works:
 [docs/architecture.md](docs/architecture.md).
 
-## Install with Homebrew
+## Install
 
-Once the tap is published (see [docs/homebrew.md](docs/homebrew.md), which also
-covers the background runner):
-
-```sh
-brew tap foobatman/mindstack-factory https://github.com/foobatman/mindstack-factory-homebrew-tap
-brew trust foobatman/mindstack-factory
-brew install foobatman/mindstack-factory/factory-runner
-factory runner setup
-brew services start factory-runner
-```
-
-`factory-runner` is the stable release. `factory-runner-latest` is the newest
-published build of `main`; install one or the other.
-
-## Get the binary
-
-Builds for Apple silicon are published by hand (`make release`), first as
-pre-releases, under [Releases](https://github.com/foobatman/mindstack-factory-runner/releases). With
-the [GitHub CLI](https://cli.github.com), put the version you want in `TAG`:
+The [factory README](https://github.com/foobatman/homebrew-factory#readme) has the one
+command that installs it, connects it and keeps it running in the background. Without a
+control plane:
 
 ```sh
-gh release download "$TAG" -R foobatman/mindstack-factory-runner
-shasum -a 256 -c SHA256SUMS
-tar -xzf factory-*.tar.gz
+curl -fsSL https://raw.githubusercontent.com/foobatman/homebrew-factory/main/install.sh | sh
 ```
 
-The binary is not signed by Apple yet, so macOS blocks a copy downloaded with a
-browser. To build from source instead, run `make build`.
+It is then `factory runner`, and `factory runner update` updates it.
+[docs/releases.md](docs/releases.md) says what the installation does and how a release is
+made.
+
+To build from source instead, run `make build`. That makes `./factory-runner`, which the
+commands below use.
 
 ## Set up
 
-`./factory runner setup` does all of this, skipping what is already done. Step by step:
+`./factory-runner setup` does all of this, skipping what is already done. Step by step:
 
 ```sh
-./factory runner image build          # about 4 minutes on a MacBook Air
-./factory runner login                # open the address it prints, paste the code, then paste the token
-./factory runner repo add you/repo
-./factory runner github-token -repo you/repo   # needed for private repos and pull requests
-./factory runner verify -repo you/repo
-./factory runner doctor
+./factory-runner image build          # about 4 minutes on a MacBook Air
+./factory-runner login                # open the address it prints, paste the code, then paste the token
+./factory-runner repo add you/repo
+./factory-runner github-token -repo you/repo   # needed for private repos and pull requests
+./factory-runner verify -repo you/repo
+./factory-runner doctor
 ```
 
 For the GitHub token, create a
@@ -89,17 +75,17 @@ and the runner says so.
 
 ## Run a task
 
-Keep the runner up with `./factory runner start` in its own terminal, or in the background
-with Homebrew. Then:
+Keep the runner up with `./factory-runner start` in its own terminal, or in the background
+with `./factory-runner background on`. Then:
 
 ```sh
-./factory runner task start -profile node you/repo "Fix the date bug on the invoice page"
-./factory runner task watch t-1a2b3c
-./factory runner task answer t-1a2b3c              # when Claude asks something; 1,3 picks two options, if it allows several
-./factory runner task send t-1a2b3c "Also add a test"
-./factory runner task stop t-1a2b3c
-./factory runner status
-./factory runner logs -f
+./factory-runner task start -profile node you/repo "Fix the date bug on the invoice page"
+./factory-runner task watch t-1a2b3c
+./factory-runner task answer t-1a2b3c              # when Claude asks something; 1,3 picks two options, if it allows several
+./factory-runner task send t-1a2b3c "Also add a test"
+./factory-runner task stop t-1a2b3c
+./factory-runner status
+./factory-runner logs -f
 ```
 
 `task watch` prints one event after the other:
@@ -130,12 +116,12 @@ are under `traces/<task id>/`. They contain your code, so keep FileVault on.
 ## Connect to a control plane
 
 The control plane (a separate repository) keeps the tasks and the queue and hands
-them to your runner. Its operator gives you a command with a one-time code:
+them to your runner. Its operator gives you an installation command with a one-time code,
+which also connects a Mac that has the runner. Or, step by step:
 
 ```sh
-./factory runner repo add you/repo
-./factory runner enroll -url https://factory.example.com -key KEY XXXX-XXXX-XXXX-XXXX
-./factory runner start
+./factory-runner enroll -url https://factory.example.com -key KEY XXXX-XXXX-XXXX-XXXX
+./factory-runner start
 ```
 
 `-key` names the control plane's key. The runner sends the code only to a server

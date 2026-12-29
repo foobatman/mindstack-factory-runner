@@ -61,7 +61,7 @@ var commands = []command{
 		options: plainly(func(ctx context.Context, _ config.Dir, _ []string, c console) error { return backgroundOff(ctx, c.out) })},
 	{name: "update", about: "Installs the newest version and restarts the background runner.",
 		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error { return update(ctx, dir, c.out) })},
-	{name: "image build", about: "Builds the microVM image (10 to 20 minutes).",
+	{name: "image build", about: "Builds the microVM image (about 4 minutes).",
 		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, _ console) error {
 			p, err := msb.Setup(ctx, dir)
 			if err != nil {

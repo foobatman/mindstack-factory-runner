@@ -60,10 +60,9 @@ tests pass on Linux. "Proved" means it was seen working for real.
 - C6 Per-repo `.factory/config.yml` limits (memory, extra sites)
 - C7 Delete clones 7 days after a task closes; close quiet tasks after 14 days
 - C8 Signed and notarized installer, start at login, signed updates with rollback.
-  Start at login is done through Homebrew ([homebrew.md](homebrew.md)):
-  `factory runner setup`, `status`, `logs`, a waiting background runner and a question
-  notification. Still to do: signing, and updates that apply and roll back
-  themselves
+  Done, without signing ([releases.md](releases.md)): one command to install, connect and
+  start at login, `factory runner update`, and a question notification. Still to do:
+  signing, and updates that apply and roll back themselves
 - C9 Prebuilt guest image: the release pipeline builds it once for ARM and Intel,
   runs `make integration` on it, and publishes it by digest. Laptops download it
   during setup, before `factory runner login`, and in the background when an update
@@ -71,9 +70,7 @@ tests pass on Linux. "Proved" means it was seen working for real.
   rollout to all eight (E2). Open: where the image is stored, and how runners
   sign in to it. Until then each laptop runs `factory runner image build` once.
 - C10 Build and release: CI is Linux only. A developer publishes a build of `main`
-  from a Mac (`make release`), and one of those is made stable by hand
-  (`promote.yml`). Homebrew has a package for each, `factory-runner-latest` and
-  `factory-runner`. Still to do: the release also publishes the C9 image under the
+  from a Mac (`make release`), and there is one released version. Still to do: the release also publishes the C9 image under the
   same version. The Mac binary is signed and notarized (needs an Apple Developer account). To
   settle first: how to build and test the ARM image on a hosted runner, which
   may have no virtualization.

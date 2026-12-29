@@ -37,7 +37,7 @@ const usage = `factory runner: run Claude Code tasks in disposable microVMs
 
 Set up, once:
   factory runner setup                    does all of the steps below that are still missing
-  factory runner image build              build the microVM image (10 to 20 minutes)
+  factory runner image build              build the microVM image (about 4 minutes)
   factory runner login                    sign in to Claude (factory runner logout deletes the sign-in)
   factory runner repo add <owner/name>    approve a repository; see also:
                                           factory runner repo list, factory runner repo remove
