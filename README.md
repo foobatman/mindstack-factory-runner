@@ -14,7 +14,15 @@ it with a control plane. Slack and Linear are not built yet. The task breakdown 
 
 - An Apple silicon Mac (Linux with KVM should also work)
 - To build from source: Go 1.24 or later and the Xcode command line tools: `brew install go`, `xcode-select --install`
-- About 20 GB of free disk and a Claude subscription
+- At least 20 GB of free disk and a Claude subscription
+
+## Limits that protect your Mac
+
+Each task runs in a microVM with 2 cores, 4 GB of memory and a disk of its own of up to 40 GB.
+Running tasks together leave your Mac 8 GB of memory and 2 cores, so a 16 GB Mac runs 2 at
+once and a 32 GB Mac at most 6. One task always runs, also on a smaller Mac. No task starts
+while less than 20 GB of disk is free. `factory runner doctor` shows the number of task slots
+and the free disk.
 
 ## Both parts on your own Mac
 
