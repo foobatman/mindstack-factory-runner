@@ -27,6 +27,8 @@ output, so it opens no port, and it decides nothing itself (`cmd/factory-runner/
   (`claude.SignIn`). The address it prints comes from the guest, so the runner passes on only
   https addresses on claude.ai and claude.com. The token goes from the output to the secrets
   folder; it is in no message to the app, no log and no error.
+- `app update` reads the newest version from GitHub every 6 hours, and fetches its installer only
+  when the person asks.
 - When the window closes, the input ends, and setup stops with its microVM.
 
 ## The control plane link

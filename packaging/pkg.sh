@@ -14,10 +14,15 @@ out=dist/factory-runner-darwin-arm64.pkg
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 app="$work/root/Applications/Factory Runner.app"
-mkdir -p "$app/Contents/MacOS" "$work/scripts" dist
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/scripts" dist
 
 sed "s/NUMBER/${number:-0}/" $sources/Info.plist > "$app/Contents/Info.plist"
 swiftc -O -parse-as-library -target arm64-apple-macos14.0 -o "$app/Contents/MacOS/FactoryRunner" $sources/App.swift
+cp $sources/AppIcon.icns "$app/Contents/Resources/" # made from icon.svg
+# The "factory" command, for the terminal. It is in a repository of its own.
+curl -fsSL https://raw.githubusercontent.com/foobatman/homebrew-factory/main/factory -o "$app/Contents/Resources/factory"
+sh -n "$app/Contents/Resources/factory"
+chmod 755 "$app/Contents/Resources/factory"
 cp factory-runner "$app/Contents/MacOS/factory-runner"
 
 sign() { # <identifier> <file> [more options]
@@ -34,7 +39,7 @@ pkgbuild --quiet --root "$work/root" --component-plist $sources/component.plist 
   --identifier com.mindstack.factory-runner.app --version "${number:-0}" --install-location / "$work/app.pkg"
 set --
 if [ -n "${FACTORY_SIGN_INSTALLER:-}" ]; then set -- --sign "$FACTORY_SIGN_INSTALLER"; fi
-productbuild --quiet --distribution $sources/distribution.xml --package-path "$work" "$@" "$out"
+productbuild --quiet --distribution $sources/distribution.xml --resources $sources/installer --package-path "$work" "$@" "$out"
 if [ -n "${FACTORY_NOTARY_PROFILE:-}" ]; then
   xcrun notarytool submit "$out" --keychain-profile "$FACTORY_NOTARY_PROFILE" --wait
   xcrun stapler staple "$out"

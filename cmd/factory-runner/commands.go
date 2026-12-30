@@ -81,6 +81,17 @@ var commands = []command{
 			}
 			return json.NewEncoder(c.out).Encode(s)
 		})},
+	{name: "app update", args: "[-check]", about: "Fetches the newest installer for the Mac app. In a terminal, use update.",
+		options: func(f *flag.FlagSet) action {
+			check := f.Bool("check", false, "only say which version is the newest")
+			return func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+				u, err := updateApp(ctx, dir, *check)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(c.out).Encode(u)
+			}
+		}},
 	{name: "image build", about: "Builds the microVM image (about 4 minutes).",
 		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, _ console) error {
 			p, err := msb.Setup(ctx, dir)

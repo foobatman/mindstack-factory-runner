@@ -4,9 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -337,5 +341,99 @@ func TestAppStatus(t *testing.T) {
 	started(version)
 	if s := status(); s.Restart {
 		t.Errorf("up to date: %+v", s)
+	}
+}
+
+func TestServiceKnowsTheProgramByItsLink(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	program, link := filepath.Join(home, "program"), filepath.Join(home, "link")
+	if err := os.WriteFile(program, nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(program, link); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := agentPath()
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	for _, started := range []string{program, link} { // an earlier release may have written the link
+		os.WriteFile(path, []byte(agentPlist(started, "", "/log")), 0o600)
+		if _, ours, err := service(link); !ours || err != nil {
+			t.Errorf("%s: %v %v", started, ours, err)
+		}
+	}
+}
+
+func TestNewer(t *testing.T) {
+	for _, c := range []struct {
+		have, latest string
+		want         bool
+	}{
+		{"v0.1.5", "v0.1.6", true}, {"v0.1.9", "v0.1.10", true}, {"v0.9.9", "v1.0.0", true}, {"v0.1.5-dev", "v0.1.6", true},
+		{"v0.1.6", "v0.1.6", false}, {"v0.2.0", "v0.1.9", false}, {"v0.1.6-dev", "v0.1.6", false}, {"dev", "v0.1.6", false},
+	} {
+		if got := newer(c.have, c.latest); got != c.want {
+			t.Errorf("%s to %s: %v", c.have, c.latest, got)
+		}
+	}
+}
+
+// releasesAt serves a release the way GitHub does.
+func releasesAt(t *testing.T, tag, pkg, sums string) string {
+	t.Helper()
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest":
+			http.Redirect(w, r, "/tag/"+tag, http.StatusFound)
+		case "/download/" + tag + "/" + pkgName:
+			io.WriteString(w, pkg)
+		case "/download/" + tag + "/SHA256SUMS":
+			io.WriteString(w, sums)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(web.Close)
+	return web.URL
+}
+
+func TestAppUpdate(t *testing.T) {
+	dir, _ := freshMac(t)
+	sum := sha256.Sum256([]byte("package"))
+	sums := "0000  other.tar.gz\n" + hex.EncodeToString(sum[:]) + "  " + pkgName + "\n"
+	ctx := context.Background()
+
+	at := releasesAt(t, "v0.1.7", "package", sums)
+	if latest, err := latestRelease(ctx, at); err != nil || latest != "v0.1.7" {
+		t.Errorf("latest: %q %v", latest, err)
+	}
+	old := dir.Path("update", "factory-runner-v0.1.6.pkg")
+	os.MkdirAll(filepath.Dir(old), 0o700)
+	os.WriteFile(old, []byte("old"), 0o600)
+	path, err := fetchPackage(ctx, dir, at, "v0.1.7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "package" || filepath.Ext(path) != ".pkg" {
+		t.Errorf("%s: %q", path, b)
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Error("kept the installer before it")
+	}
+
+	for name, at := range map[string]string{
+		"changed":     releasesAt(t, "v0.1.7", "packagE", sums),
+		"no checksum": releasesAt(t, "v0.1.7", "package", "0000  other.tar.gz\n"),
+		"not there":   releasesAt(t, "v0.1.8", "package", sums),
+	} {
+		if path, err := fetchPackage(ctx, dir, at, "v0.1.7"); err == nil {
+			t.Errorf("%s: %s", name, path)
+		}
+		if left, _ := filepath.Glob(dir.Path("update", "*.pkg")); len(left) != 0 {
+			t.Errorf("%s: left %q", name, left)
+		}
+	}
+	if latest, err := latestRelease(ctx, releasesAt(t, "..%2Fx", "", "")); err == nil {
+		t.Errorf("accepted %q", latest)
 	}
 }

@@ -42,9 +42,15 @@ window, and turns the background runner on. [How](architecture.md#the-mac-app)
 
 - **It does not replace the terminal programs,** and both can be on one Mac. They share the
   sign-in, the tasks and the one background runner, which belongs to whichever turned it on last.
-- **Update:** open a newer installer. The app then restarts its background runner if that is
+- **In the terminal** `factory runner` works too: the installer puts links to the app's program in
+  `/usr/local/bin`, unless something else has those names there.
+- **Menu bar:** with "Show in the menu bar" the app stays there, also after the next login, to start,
+  stop and update the runner.
+- **Update:** press "Update to ...", in the app or its menu, which appears when there is a newer
+  release. It fetches the installer, checks its checksum and opens it. Afterwards the app restarts its background runner if that is
   still the older version. `factory runner update` updates only the terminal programs.
-- **Remove:** press "Turn off" in the app, then move it to the Trash.
+- **Remove:** press "Stop" in the app and switch the menu bar item off, then move the app to the
+  Trash and run `sudo rm /usr/local/bin/factory /usr/local/bin/factory-runner`.
 - **It is not signed yet.** Whoever downloads it has to allow it once, in System Settings >
   Privacy & Security. To sign it you need an Apple Developer account, its "Developer ID
   Application" and "Developer ID Installer" certificates in the keychain, and
@@ -77,5 +83,5 @@ one before it as the latest, and new installations and updates get that:
 `gh release edit <version> --latest`.
 
 The files are `factory-runner-darwin-arm64.tar.gz`, `factory-runner-darwin-arm64.pkg`, `factory-runner-linux-amd64.tar.gz`,
-`factory-runner-linux-arm64.tar.gz` and `SHA256SUMS`. The installer and the app's update link find them
+`factory-runner-linux-arm64.tar.gz` and `SHA256SUMS`. The installer script and the app's update find them
 by these names, so do not change them. They must stay public.

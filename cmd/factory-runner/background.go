@@ -75,7 +75,18 @@ func service(exe string) (exists, ours bool, err error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return false, false, nil
 	}
-	return err == nil, bytes.Contains(plist, []byte("<string>"+escaped(exe)+"</string>")), err
+	ours = bytes.Contains(plist, []byte("<string>"+escaped(exe)+"</string>")) ||
+		bytes.Contains(plist, []byte("<string>"+escaped(resolved(exe))+"</string>"))
+	return err == nil, ours, err
+}
+
+// resolved is the program itself where exe is a link. The Mac installer puts links to
+// the app's program where a terminal finds it, and both are the same program.
+func resolved(exe string) string {
+	if p, err := filepath.EvalSymlinks(exe); err == nil {
+		return p
+	}
+	return exe
 }
 
 func launchctl(ctx context.Context, args ...string) error {
@@ -131,7 +142,7 @@ func backgroundOn(ctx context.Context, dir config.Dir, out io.Writer) error {
 	if runnerRunning(dir) {
 		fmt.Fprintln(out, "A runner is open in a terminal. The background one takes over when you close that.")
 	}
-	plist := agentPlist(exe, os.Getenv("FACTORY_HOME"), dir.Path("logs", "crash.log"))
+	plist := agentPlist(resolved(exe), os.Getenv("FACTORY_HOME"), dir.Path("logs", "crash.log"))
 	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
 		return err
 	}
@@ -198,6 +209,9 @@ func update(ctx context.Context, dir config.Dir, out io.Writer) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
+	}
+	if strings.Contains(resolved(exe), ".app/") {
+		return errors.New("this one belongs to the Factory Runner app: update it there")
 	}
 	want, err := installed()
 	if err != nil {

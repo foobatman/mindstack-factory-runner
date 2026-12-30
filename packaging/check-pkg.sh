@@ -9,6 +9,12 @@ trap 'rm -rf "$work"' EXIT
 pkgutil --expand-full "$pkg" "$work/x"
 app="$work/x/app.pkg/Payload/Applications/Factory Runner.app"
 [ -x "$work/x/app.pkg/Scripts/postinstall" ] || fail "nothing opens the app"
+[ -s "$app/Contents/Resources/AppIcon.icns" ] || fail "the app has no icon"
+[ -s "$work/x/Resources/logo.png" ] || fail "the installer has no logo"
+mkdir "$work/bin" # as postinstall links them
+ln -s "$app/Contents/Resources/factory" "$work/bin/factory"
+ln -s "$app/Contents/MacOS/factory-runner" "$work/bin/factory-runner"
+[ "$("$work/bin/factory" runner version)" = "$1" ] || fail "\"factory runner\" does not start the app's program"
 codesign --verify --strict --deep "$app" || fail "the app's signature is damaged"
 got=$("$app/Contents/MacOS/factory-runner" version)
 [ "$got" = "$1" ] || fail "the app has $got, want $1"

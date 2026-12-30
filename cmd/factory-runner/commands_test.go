@@ -19,7 +19,7 @@ import (
 // every is each command with arguments that would make it act.
 var every = [][]string{
 	{"start"}, {"start", "-wait"}, {"setup"}, {"status"}, {"logs"}, {"logs", "-f"}, {"login"}, {"logout"}, {"github-token"},
-	{"app", "setup"}, {"app", "status"}, {"image", "build"}, {"verify"}, {"verify", "-repo", "o/r"}, {"doctor"}, {"version"},
+	{"app", "setup"}, {"app", "status"}, {"app", "update"}, {"image", "build"}, {"verify"}, {"verify", "-repo", "o/r"}, {"doctor"}, {"version"},
 	{"repo", "add", "o/r"}, {"repo", "remove", "o/r"}, {"repo", "list"},
 	{"enroll", "-yes", "CODE"}, {"unenroll", "-yes"},
 	{"task", "start", "o/r", "fix it"}, {"task", "start", "-profile", "node", "o/r", "fix it"}, {"task", "watch", "t1"},

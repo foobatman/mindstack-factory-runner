@@ -32,6 +32,17 @@ Terminal.
 - **Both on one Mac** share `~/.mindstack-factory` and the one background service. The app does not
   take over a service that belongs to the terminal binary, unless the person turns it on there.
 
+## Second request: logo and menu bar
+
+- **The logo** is the web page's M, as the icon of the app and in the installer's window
+  (`packaging/app/icon.svg`). A file icon on the `.pkg` itself does not survive a download.
+- **"Show in the menu bar"** is a choice in the window, off at first. With it the app stays open
+  without its window and opens at login, as an item with: start or stop, update, open the window,
+  remove. A runner that was started in Terminal cannot be stopped there, so it offers "Keep it on".
+- **Update** fetches the newest installer, checks it against the release's checksums and opens it.
+- **Everything else is for the terminal.** So the installer also makes `factory` work there, with
+  links in `/usr/local/bin`, unless something else has those names.
+
 ## Approaches
 
 1. A window that drives the existing program (chosen): no Terminal, and one copy of the logic.
@@ -47,4 +58,4 @@ before there is an account.
 
 ## Not now
 
-Linux, remote VMs, updates by themselves, a menu bar icon, repositories and GitHub tokens in the app.
+Linux, remote VMs, updates by themselves, repositories and GitHub tokens in the app.
