@@ -147,6 +147,9 @@ func readEntered(line string) (address, key, code string, err error) {
 		*field = strings.TrimSpace(*field)
 		if strings.Contains(*field, "-key") && strings.ContainsAny(*field, " \t") {
 			if url, key, code, err := readPasted(*field); err == nil {
+				if typed := strings.TrimSpace(in.Code); enrollCodeRe.MatchString(typed) {
+					code = typed // a new one, for a command that was left from before
+				}
 				return url, key, code, nil
 			}
 		}
@@ -344,6 +347,11 @@ func appConnect(ctx context.Context, dir config.Dir, wanted bool, c *conversatio
 	}
 }
 
+// trustThePage is trustTheMessage for the app, where the values mostly come from the
+// Connect page and not from a message.
+const trustThePage = "Whoever runs this control plane can give this Mac work. Go on only if this is the address on " +
+	"your Connect page, or if the person who runs your control plane gave it to you."
+
 // appEnroll reports whether this Mac is enrolled now. Without an error, the person
 // said no.
 func appEnroll(ctx context.Context, dir config.Dir, entered string, c *conversation, log io.Writer) (bool, error) {
@@ -358,6 +366,9 @@ func appEnroll(ctx context.Context, dir config.Dir, entered string, c *conversat
 	cfg, err := dir.Load()
 	if err != nil {
 		return false, err
+	}
+	if warning == trustTheMessage {
+		warning = trustThePage
 	}
 	repos := "repositories that you allow there"
 	if len(cfg.Repos) > 0 {

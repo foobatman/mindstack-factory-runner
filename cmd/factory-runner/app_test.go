@@ -66,6 +66,8 @@ func TestReadEntered(t *testing.T) {
 		enter(command, "", ""):     {url, aPin, code},
 		enter("", command, ""):     {url, aPin, code},
 		enter(url, "abc", command): {url, aPin, code},
+		// A new code goes before that of a command that was left from before.
+		enter(command, "", "NEW1-NEW2-NEW3-NEW4"): {url, aPin, "NEW1-NEW2-NEW3-NEW4"},
 	} {
 		address, key, got, err := readEntered(text)
 		if got := [3]string{address, key, got}; err != nil || got != want {
@@ -151,7 +153,7 @@ func TestAppSetup(t *testing.T) {
 		}
 		shown = append(shown, m.Step+m.Ask+m.Open+m.Problem+map[bool]string{true: "finished"}[m.Finished]+map[string]string{"": "", "running": "...", "done": "."}[m.State])
 		if m.Ask == "confirm" {
-			has(t, m.Text, cp.url, "Claude sign-in", trustTheMessage)
+			has(t, m.Text, cp.url, "Claude sign-in", "the address on your Connect page")
 		}
 	}
 	want := "connect... connect confirm connect. image... image. signin... https://claude.ai/sign-in code signin. checks... checks. background... background. finished"

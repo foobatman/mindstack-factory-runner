@@ -347,10 +347,11 @@ struct SetupView: View {
     @ViewBuilder private var question: some View {
         switch model.ask?.ask {
         case "connect":
-            Text("Copy these from the Connect page of the Mindstack factory. The code works for 10 minutes.")
+            Text("Copy these from the Connect page of the Mindstack factory. The code works for 10 minutes. If you got a command instead, paste all of it into Address.")
+                .fixedSize(horizontal: false, vertical: true)
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
                 field("Address", "https://…", $address)
-                field("Key", "43 letters and digits", $key)
+                field("Key", "43 characters", $key)
                 field("Code", "XXXX-XXXX-XXXX-XXXX", $code)
             }
             Button("Continue", action: connect).keyboardShortcut(.defaultAction)
@@ -471,7 +472,7 @@ extension StatusView {
     /// The code in a box of its own, since it is what the person has to act on.
     private func authorise(_ code: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Type your authorisation code in the Mindstack factory Connect page, to authorise this runner in the control plane.")
+            Text("Type your authorisation code in the Mindstack factory Connect page, to authorise this runner in the control plane. Don't share it with anybody.")
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Text(code).font(.system(.title, design: .monospaced).weight(.semibold)).textSelection(.enabled)

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -289,5 +290,9 @@ func TestCheckURL(t *testing.T) {
 		if _, err := CheckURL(address); (err == nil) != ok {
 			t.Errorf("%s: %v", address, err)
 		}
+	}
+	const pasted = "Address https://factory.example.com" // Go's own words for it help nobody
+	if _, err := CheckURL(pasted); err == nil || !strings.Contains(err.Error(), "is not a control plane address such as") {
+		t.Errorf("%s: %v", pasted, err)
 	}
 }
