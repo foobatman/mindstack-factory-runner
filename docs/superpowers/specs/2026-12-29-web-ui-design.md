@@ -1,5 +1,9 @@
 # Web UI, first version: design
 
+**Changed on 30 December:** the UI moves to Next.js, see
+[the Next.js design](2026-12-30-nextjs-ui-design.md). A first Mac is approved by its command
+alone, so only a Mac that replaces another needs the typed fingerprint.
+
 Asked for by dhanesh on 29 December 2026. Screens:
 https://claude.ai/artifact/F4nCxRnwnqaovSAzB1xhhi (styled by `DESIGN-vercel.md` in the
 project files; its tokens are copied into plan 1).
