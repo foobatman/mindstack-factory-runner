@@ -248,6 +248,8 @@ struct StatusView: View {
                 }
                 if s.background {
                     Text("It stays on when you close this window, and starts again when you log in to this Mac.").foregroundStyle(.secondary)
+                } else if s.running {
+                    Text("It was started in Terminal, and stops when you close that. Press \"Keep it on\" to have it start by itself from then on.").foregroundStyle(.secondary)
                 }
                 if s.running { // otherwise they are advice for the terminal
                     ForEach(s.lines, id: \.self) { Text($0).textSelection(.enabled) }
@@ -262,7 +264,7 @@ struct StatusView: View {
             Spacer(minLength: 0)
             HStack {
                 if let s = model.status {
-                    Button(s.background ? "Turn off" : "Turn on") { Task { await model.background(on: !s.background) } }.disabled(model.busy)
+                    Button(s.background ? "Turn off" : s.running ? "Keep it on" : "Turn on") { Task { await model.background(on: !s.background) } }.disabled(model.busy)
                     if model.busy { ProgressView().controlSize(.small) }
                     Spacer()
                     Text(s.version).foregroundStyle(.secondary)
