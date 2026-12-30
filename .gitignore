@@ -2,3 +2,4 @@
 /factory-runner
 /dist/
 *.log
+*.DS_*
