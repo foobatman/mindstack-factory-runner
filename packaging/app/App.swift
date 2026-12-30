@@ -390,6 +390,8 @@ struct StatusView: View {
                 }
                 if model.doing != nil {
                     Text("This can take up to 90 seconds.").foregroundStyle(.secondary)
+                } else if s.on && s.signin_refused {
+                    EmptyView() // the window has no room for it, and there are more urgent things to read
                 } else if s.on {
                     Text("It stays on when you close this window, and starts again when you log in to this Mac.").foregroundStyle(.secondary)
                 } else {
