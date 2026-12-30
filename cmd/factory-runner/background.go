@@ -80,10 +80,11 @@ func service(exe string) (exists, ours bool, err error) {
 	return err == nil, ours, err
 }
 
-// resolved is the program itself where exe is a link. The Mac installer puts links to
-// the app's program where a terminal finds it, and both are the same program.
+// resolved is the program itself where exe is a link into the Mac app. Its installer
+// puts such links where a terminal finds them, and both are the same program. Another
+// link stays, because what it points to may be gone after an update.
 func resolved(exe string) string {
-	if p, err := filepath.EvalSymlinks(exe); err == nil {
+	if p, err := filepath.EvalSymlinks(exe); err == nil && strings.Contains(p, ".app/") {
 		return p
 	}
 	return exe

@@ -19,8 +19,10 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/scripts" dist
 sed "s/NUMBER/${number:-0}/" $sources/Info.plist > "$app/Contents/Info.plist"
 swiftc -O -parse-as-library -target arm64-apple-macos14.0 -o "$app/Contents/MacOS/FactoryRunner" $sources/App.swift
 cp $sources/AppIcon.icns "$app/Contents/Resources/" # made from icon.svg
-# The "factory" command, for the terminal. It is in a repository of its own.
-curl -fsSL https://raw.githubusercontent.com/foobatman/homebrew-factory/main/factory -o "$app/Contents/Resources/factory"
+# The "factory" command, for the terminal. It is in a repository of its own, and is
+# pinned here: change the commit to ship a newer one.
+factory=fca669c30cacb31c6a96843923c48d83998a56a3
+curl -fsSL https://raw.githubusercontent.com/foobatman/homebrew-factory/$factory/factory -o "$app/Contents/Resources/factory"
 sh -n "$app/Contents/Resources/factory"
 chmod 755 "$app/Contents/Resources/factory"
 cp factory-runner "$app/Contents/MacOS/factory-runner"

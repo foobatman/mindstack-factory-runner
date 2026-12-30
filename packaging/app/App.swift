@@ -380,7 +380,7 @@ struct RootView: View {
             }
         }
         .padding(24)
-        .frame(width: 520, height: 480)
+        .frame(width: 520, height: 530)
     }
 }
 
@@ -424,6 +424,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
             w.styleMask = [.titled, .closable, .miniaturizable]
             w.isReleasedWhenClosed = false
             w.delegate = self
+            w.setContentSize(NSSize(width: 520, height: 530)) // SwiftUI sets it only later, off-centre
             w.center()
             window = w
         }
@@ -510,7 +511,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
 
     @objc private func unpin() {
         model.pin(false)
-        if window?.isVisible != true { NSApp.terminate(nil) } // the runner itself stays on
+        if window?.isVisible != true && window?.isMiniaturized != true { NSApp.terminate(nil) } // the runner itself stays on
     }
 
     /// Without an Edit menu, Command-V does nothing.

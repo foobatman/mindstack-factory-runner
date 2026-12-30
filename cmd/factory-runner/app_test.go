@@ -345,9 +345,15 @@ func TestAppStatus(t *testing.T) {
 }
 
 func TestServiceKnowsTheProgramByItsLink(t *testing.T) {
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir()) // on a Mac it is behind a link itself
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
-	program, link := filepath.Join(home, "program"), filepath.Join(home, "link")
+	program, link := filepath.Join(home, "Runner.app", "program"), filepath.Join(home, "link")
+	if err := os.Mkdir(filepath.Dir(program), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(program, nil, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -360,6 +366,30 @@ func TestServiceKnowsTheProgramByItsLink(t *testing.T) {
 		os.WriteFile(path, []byte(agentPlist(started, "", "/log")), 0o600)
 		if _, ours, err := service(link); !ours || err != nil {
 			t.Errorf("%s: %v %v", started, ours, err)
+		}
+	}
+}
+
+// Homebrew moves its link to every new version and removes the old one, so what the
+// link points to now must not get into the background service.
+func TestResolvedFollowsLinksIntoAnAppOnly(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for folder, follows := range map[string]bool{"Runner.app": true, "1.0": false} {
+		program, link := filepath.Join(home, folder, "program"), filepath.Join(home, "link-"+folder)
+		os.Mkdir(filepath.Dir(program), 0o700)
+		os.WriteFile(program, nil, 0o700)
+		if err := os.Symlink(program, link); err != nil {
+			t.Fatal(err)
+		}
+		want := link
+		if follows {
+			want = program
+		}
+		if got := resolved(link); got != want {
+			t.Errorf("%s: %s", folder, got)
 		}
 	}
 }
