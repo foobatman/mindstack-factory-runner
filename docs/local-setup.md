@@ -9,7 +9,8 @@ This is for working on them. To only use them, follow the
 
 Both are built from `main`, and may be newer than the releases. So run them as
 `./factory-control-plane` and `./factory-runner` from their folders: a plain `factory` runs
-the released versions, if they are installed.
+the released versions, if they are installed. Do not open the Factory Runner app meanwhile:
+it turns on its own runner, and only one can run.
 
 ## What only the developer does
 
@@ -44,8 +45,8 @@ brew services list | grep -E 'factory|postgres'
 ```
 
 If a repository has changes or is on another branch, ask before you switch it. If
-something is running, ask, then stop it: Ctrl-C in its tab, `factory runner
-background off`, or `brew services stop factory-control-plane`.
+something is running, ask, then stop it: Ctrl-C in its tab, "Stop" in the
+Factory Runner app, `factory runner background off`, or `brew services stop factory-control-plane`.
 
 ## 2. Build
 
@@ -145,6 +146,9 @@ uses their Claude subscription:
 ./factory-control-plane task start -user <name> <owner/repo> "Say what this repository does. Change nothing."
 ./factory-control-plane task watch <the id it printed>
 ```
+
+The web page is the other way: `./factory-control-plane user password <name>` prints a password
+once, for the developer only. They sign in with it at http://127.0.0.1:8081.
 
 ## If it does not work
 

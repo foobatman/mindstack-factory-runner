@@ -92,7 +92,8 @@ own credentials. Never ask for them, type them or read them for the developer.
 | `./factory-runner status`, `./factory-runner logs` | Whether a runner is up, and what it did | Before stopping one |
 
 Stop the runner before `make integration`: a starting runner removes every
-`mf-` microVM. It may be running in the background (`factory runner status`). Never
+`mf-` microVM. It may be running in the background (`factory runner status`), and opening the Factory
+Runner app turns it on, unless it was stopped there. Never
 stop a runner the developer is using without asking.
 
 GitHub Actions:
@@ -177,6 +178,9 @@ unit tests use that, and integration tests use whichever folder holds the image.
   in `internal/image/image.go`; Node and its hashes in `provision.sh`. After
   changing one, rebuild the image and run `make integration`.
 - Work on a branch. Update `docs/` in the same change as the behaviour.
+- A change to how people install, set up, update or remove the runner also updates the
+  [factory README](https://github.com/foobatman/homebrew-factory#readme), in a pull request there
+  that is merged after the release.
 - A change to a protection, a secret, what crosses the network or what a task can
   reach also updates [`docs/security.md`](https://github.com/foobatman/mindstack-factory-control-plane/blob/main/docs/security.md)
   in the control plane repository, in a paired pull request. That includes closing

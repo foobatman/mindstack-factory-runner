@@ -6,8 +6,8 @@ the runner and microVM from the V1 spec. You drive it from the terminal, or enro
 it with a control plane. Slack and Linear are not built yet. The task breakdown is in
 [docs/tasks.md](docs/tasks.md).
 
-**To install and use it, follow the [factory README](https://github.com/foobatman/homebrew-factory#readme).** This one is
-for working on the runner: building it and running it from source.
+**To install and use it, with the Mac app or in Terminal, follow the
+[factory README](https://github.com/foobatman/homebrew-factory#readme).** This one is for working on the runner: building it and running it from source.
 
 > **Status:** microVMs build and boot, `verify` passes all 19 checks on a 24 GB Apple
 > silicon Mac, and tasks on public repositories work. GitHub access with your own token is
@@ -15,7 +15,7 @@ for working on the runner: building it and running it from source.
 
 ## You need
 
-- An Apple silicon Mac (Linux with KVM should also work)
+- An Apple silicon Mac, or Linux with KVM on Intel or ARM
 - Go 1.24 or later and a C compiler: `brew install go`, `xcode-select --install`
 - At least 20 GB of free disk and a Claude subscription
 
@@ -58,6 +58,10 @@ make build
 
 This makes `./factory-runner`. The installed program is the same, started as
 `factory runner`.
+
+`make pkg` puts it into the Mac app and its installer, `dist/factory-runner-darwin-arm64.pkg`.
+Opening the app turns the background runner on, with the program inside the app.
+[More](docs/releases.md#the-mac-installer)
 
 ## Set up
 
