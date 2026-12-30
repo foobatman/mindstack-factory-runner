@@ -45,14 +45,14 @@ func TestPromptKeepsBackgroundQuoted(t *testing.T) {
 	}
 }
 
-// Claude's own names for things stop here: the rest of the code sees protocol's.
 func TestFirstPromptWithoutARepository(t *testing.T) {
 	got := FirstPrompt("", "", "Compare these plans", nil)
-	if !strings.Contains(got, "no repository") || !strings.HasSuffix(got, "\n\nCompare these plans") || strings.Contains(got, "Branch:") {
+	if !strings.Contains(got, "no repository") || !strings.Contains(got, "no web page can be opened") || !strings.HasSuffix(got, "\n\nCompare these plans") || strings.Contains(got, "Branch:") {
 		t.Errorf("%q", got)
 	}
 }
 
+// Claude's own names for things stop here: the rest of the code sees protocol's.
 func TestQuestionsAreConverted(t *testing.T) {
 	var turn Turn
 	turn.Parse([]byte(`{"type":"result","subtype":"success","stop_reason":"tool_deferred","deferred_tool_use":{"id":"toolu_1","name":"AskUserQuestion",` +

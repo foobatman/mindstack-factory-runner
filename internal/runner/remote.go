@@ -25,6 +25,7 @@ func (m *Manager) Repos() (repos []string) {
 		m.Log.Error("config", "error", err)
 		return nil
 	}
+	repos = []string{}            // none, and not unknown
 	for _, r := range cfg.Repos { // a person can edit the file
 		if protocol.ValidRepo(r) && len(repos) < protocol.MaxRepos {
 			repos = append(repos, r)

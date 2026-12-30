@@ -111,7 +111,8 @@ func Env(token string) map[string]string {
 const noRepo = "There is no repository for this task, and GitHub cannot be reached. So clone, push and open nothing, and leave " +
 	"out what your instructions say about branches and pull requests. Use " + RepoDir + " for files that you need. The person " +
 	"who asked sees only what you write to them, so put the whole result in your answer. They may not be a developer: write " +
-	"for them. If you need facts that may have changed, search the web."
+	"for them. If you need facts that may have changed, search the web. Only that search works: no web page can be opened and " +
+	"no package can be installed."
 
 // FirstPrompt builds the opening message of a task. One without a repository has an
 // empty repo and branch.
