@@ -221,6 +221,19 @@ func remoteTasks(dir config.Dir, runnerID string) ([]runner.Task, error) {
 	return tasks, nil
 }
 
+// runnerState is what has to be known about the runner to describe its link.
+func runnerState(dir config.Dir, id *uplink.Identity, running bool) (uplink.Runner, error) {
+	state := uplink.Runner{Running: running, Outdated: runnerVersion(dir) != version}
+	if id != nil && running {
+		tasks, err := remoteTasks(dir, id.RunnerID)
+		if err != nil {
+			return state, err
+		}
+		state.Paused = slices.ContainsFunc(tasks, paused)
+	}
+	return state, nil
+}
+
 // connection describes the enrollment for "status": how the link is doing, or
 // that the control plane ended it. It is empty if this Mac is not enrolled.
 func connection(dir config.Dir, running bool, now time.Time) (string, error) {
@@ -232,13 +245,9 @@ func connection(dir config.Dir, running bool, now time.Time) (string, error) {
 	if id != nil {
 		s = fmt.Sprintf("control plane: %s as %s (%s)\n", id.URL, plain(id.Owner), plain(id.RunnerID))
 	}
-	state := uplink.Runner{Running: running, Outdated: runnerVersion(dir) != version}
-	if id != nil && running {
-		tasks, err := remoteTasks(dir, id.RunnerID)
-		if err != nil {
-			return "", err
-		}
-		state.Paused = slices.ContainsFunc(tasks, paused)
+	state, err := runnerState(dir, id, running)
+	if err != nil {
+		return "", err
 	}
 	for _, line := range uplink.Describe(dir, id, state, now) {
 		s += "control plane: " + plain(line) + "\n"

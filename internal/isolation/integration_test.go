@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	_ "embed"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path"
 	"strings"
@@ -426,5 +427,30 @@ func TestSettingsCannotAnswerFirst(t *testing.T) {
 	}
 	if turn := claudeTurn(t, vm, "", "ASKTEST"); turn.Outcome != claude.Asked {
 		t.Fatalf("a question was answered before the owner saw it: %s: %s", turn.Outcome, turn.Text)
+	}
+}
+
+// The Mac app signs in without a terminal, so this reads what the real Claude Code
+// prints. A made-up code is as far as it gets without an account.
+func TestSignInWithoutATerminal(t *testing.T) {
+	network, err := sandbox.NetworkFor("login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	vm, err := provider.Create(ctx, sandbox.Spec{Name: "mf-it-" + random(), CPUs: 2, MemoryMiB: 2048, Network: network})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vm.Stop(context.Background())
+	opened := ""
+	token, err := claude.SignIn(ctx, vm, func(address string) { opened = address },
+		func(context.Context) (string, error) { return "made-up#code", nil })
+	if !strings.HasPrefix(opened, "https://claude.") {
+		t.Errorf("opened %q", opened)
+	}
+	if !errors.Is(err, claude.ErrCodeRefused) || token != "" {
+		t.Errorf("a made-up code: %v", err)
 	}
 }

@@ -34,6 +34,37 @@ starts it. It runs as you, from login, never as root. `background off` stops and
 The log is `~/.mindstack-factory/logs/runner.log`, moved to `runner.log.1` at 10 MB. Crashes
 also reach `crash.log` there.
 
+## The Mac installer
+
+A release also has `factory-runner-darwin-arm64.pkg`, which `packaging/pkg.sh` makes. It puts
+`Factory Runner.app` in `/Applications` and opens it. The app does the same setup as above in a
+window, and turns the background runner on. [How](architecture.md#the-mac-app)
+
+- **It does not replace the terminal programs,** and both can be on one Mac. They share the
+  sign-in, the tasks and the one background runner, which belongs to whichever turned it on last.
+- **Always on:** opening the app turns the background runner on. "Stop" ends whichever runner is
+  on, also one that is open in Terminal, and puts its tasks back in the queue. It then stays off,
+  also after a login or an update, until "Start". `factory runner background off` does the same
+  for the background runner alone.
+- **After the install** the app opens, and shows its window when the installer is closed.
+- **In the terminal** `factory runner` works too: the installer puts links to the app's program in
+  `/usr/local/bin`, unless something else has those names there.
+- **Menu bar:** with "Show in the menu bar" the app stays there, also after the next login, to start,
+  stop and update the runner.
+- **Update:** press "Update to ...", in the app or its menu, which appears when there is a newer
+  release. It fetches the installer, checks its checksum and opens it. Afterwards the app
+  restarts its background runner if that is still the older version. `factory runner update`
+  updates only the terminal programs.
+- **Remove:** press "Stop" in the app and switch the menu bar item off, then move the app to the
+  Trash and run `sudo rm /usr/local/bin/factory /usr/local/bin/factory-runner`.
+- **It is not signed yet.** Whoever downloads it has to allow it once, in System Settings >
+  Privacy & Security. To sign it you need an Apple Developer account, its "Developer ID
+  Application" and "Developer ID Installer" certificates in the keychain, and
+  `xcrun notarytool store-credentials`. Then set `FACTORY_SIGN_APP`, `FACTORY_SIGN_INSTALLER`
+  and `FACTORY_NOTARY_PROFILE` for `make release`. **This part has never been run.**
+
+If setup fails in the app, what the steps printed is in `~/.mindstack-factory/logs/setup.log`.
+
 ## Publish a release
 
 **Merging publishes nothing**, because CI is Linux only. On an Apple silicon Mac with a
@@ -57,6 +88,6 @@ A version is `v<VERSION>.<n>`, one above the last one published, such as `v0.1.7
 one before it as the latest, and new installations and updates get that:
 `gh release edit <version> --latest`.
 
-The files are `factory-runner-darwin-arm64.tar.gz`, `factory-runner-linux-amd64.tar.gz`,
-`factory-runner-linux-arm64.tar.gz` and `SHA256SUMS`. The installer finds them
+The files are `factory-runner-darwin-arm64.tar.gz`, `factory-runner-darwin-arm64.pkg`, `factory-runner-linux-amd64.tar.gz`,
+`factory-runner-linux-arm64.tar.gz` and `SHA256SUMS`. The installer script and the app's update find them
 by these names, so do not change them. They must stay public.

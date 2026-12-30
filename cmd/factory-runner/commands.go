@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -58,9 +59,49 @@ var commands = []command{
 			return backgroundOn(ctx, dir, c.out)
 		})},
 	{name: "background off", about: "Stops the background runner, and does not start it at login.",
-		options: plainly(func(ctx context.Context, _ config.Dir, _ []string, c console) error { return backgroundOff(ctx, c.out) })},
+		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+			return backgroundOff(ctx, dir, c.out)
+		})},
 	{name: "update", about: "Installs the newest version and restarts the background runner.",
 		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error { return update(ctx, dir, c.out) })},
+	{name: "app setup", args: "[-connect]", about: "Setup for the Mac app: it talks in lines of JSON. In a terminal, use setup.",
+		options: func(f *flag.FlagSet) action {
+			connect := f.Bool("connect", false, "connect to a control plane also if this Mac can do without")
+			return func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+				return appSetup(ctx, dir, *connect, realParts(dir), c.in, c.out)
+			}
+		}},
+	{name: "app login", about: "Signs in to Claude again for the Mac app, in lines of JSON. In a terminal, use login.",
+		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+			return appSignIn(ctx, dir, realParts(dir), c.in, c.out)
+		})},
+	{name: "app status", about: "Status for the Mac app, in JSON. In a terminal, use status.",
+		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+			exe, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			s, err := appStatus(ctx, dir, exe, realParts(dir).hasImage)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(c.out).Encode(s)
+		})},
+	{name: "app stop", about: "Stops the runner for the Mac app, also one that is open in a terminal.",
+		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+			return errors.Join(backgroundOff(ctx, dir, c.out), stopRunner(ctx, dir))
+		})},
+	{name: "app update", args: "[-check]", about: "Fetches the newest installer for the Mac app. In a terminal, use update.",
+		options: func(f *flag.FlagSet) action {
+			check := f.Bool("check", false, "only say which version is the newest")
+			return func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+				u, err := updateApp(ctx, dir, *check)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(c.out).Encode(u)
+			}
+		}},
 	{name: "image build", about: "Builds the microVM image (about 4 minutes).",
 		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, _ console) error {
 			p, err := msb.Setup(ctx, dir)
@@ -109,8 +150,8 @@ var commands = []command{
 	{name: "verify", args: "[-repo owner/name]", about: "Checks the isolation in a microVM.",
 		options: func(f *flag.FlagSet) action {
 			private := f.String("repo", "", "a private repo your saved GitHub token can read")
-			return func(ctx context.Context, dir config.Dir, _ []string, _ console) error {
-				return verify(ctx, dir, *private)
+			return func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+				return verify(ctx, dir, *private, c.out)
 			}
 		}},
 	{name: "doctor", about: "Checks what this Mac still needs. It changes nothing.",

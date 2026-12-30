@@ -1,0 +1,25 @@
+#!/bin/sh
+# Makes "factory runner" work in a terminal, unless something else has that name there.
+app="/Applications/Factory Runner.app"
+link() { # <program> <name>
+  mkdir -p /usr/local/bin
+  case $(readlink "/usr/local/bin/$2") in
+    "$app"/*) ;;
+    *) if [ -e "/usr/local/bin/$2" ] || [ -L "/usr/local/bin/$2" ]; then return; fi ;;
+  esac
+  ln -sf "$1" "/usr/local/bin/$2"
+}
+link "$app/Contents/Resources/factory" factory
+link "$app/Contents/MacOS/factory-runner" factory-runner
+
+# Opens the app for the person at the Mac. This runs as root; the app must not.
+# An older one that is still open is closed first. The background runner goes on
+# until the new app restarts it.
+user=$(stat -f %Su /dev/console)
+if [ "$user" != root ]; then
+  uid=$(id -u "$user")
+  pkill -u "$uid" -x FactoryRunner && sleep 1
+  # Its window comes when the installer is closed, so it must not take the front now.
+  launchctl asuser "$uid" sudo -u "$user" open -g "$app" --args --after-install
+fi
+exit 0

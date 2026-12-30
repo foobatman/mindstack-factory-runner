@@ -56,6 +56,9 @@ Run:
   factory runner update                   install the newest version
   factory runner status                   whether it is running and connected, and its tasks
   factory runner logs [-f]                what it has been doing
+  factory runner app setup                 what the Mac app runs, with
+                                          factory runner app status and
+                                          factory runner app update; not for people
 
 In another terminal:
   factory runner task start [-profile node|python|go] <owner/name> "<what to do>"

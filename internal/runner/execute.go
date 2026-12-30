@@ -114,7 +114,7 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 
 	token, err := m.Dir.Secret(ClaudeToken)
 	if err == nil && token == "" {
-		err = errors.New("no Claude sign-in on the Mac: run factory runner login on it, then send the task a message to retry")
+		err = errors.New("no Claude sign-in on the Mac: sign in with the Factory Runner app on it, or run factory runner login, then send the task a message to retry")
 	}
 	if err != nil {
 		fail(protocol.FailSignIn, err)
@@ -206,6 +206,7 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 
 		turn, err := m.turn(ctx, r, vm, snapshot, in, token, red)
 
+		m.noteSignIn(token, turn.Outcome)
 		if !m.finishTurn(ctx, r, id, in, turn, err) {
 			return
 		}
@@ -305,7 +306,7 @@ func (m *Manager) finishTurn(ctx context.Context, r *run, id string, in Input, t
 		return false
 	case claude.AuthError:
 		requeue()
-		m.failLocked(t, protocol.FailSignIn, "the Mac's Claude sign-in was refused: run factory runner login on it, then send the task a message to retry")
+		m.failLocked(t, protocol.FailSignIn, "the Mac's Claude sign-in was refused, maybe because it has expired: sign in again with the Factory Runner app on it, or run factory runner login, then send the task a message to retry")
 		return false
 	default:
 		t.Attempts++

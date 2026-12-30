@@ -15,6 +15,31 @@ The runner opens no port. Commands arrive as JSON files in
 `~/.mindstack-factory/spool`, or from the control plane as the same
 `protocol.Command`, signed.
 
+## The Mac app
+
+`packaging/app/App.swift` is a window around the same `factory-runner`, which is inside the app.
+It runs `factory-runner app setup` and exchanges lines of JSON with it over standard input and
+output, so it opens no port, and it decides nothing itself (`cmd/factory-runner/app.go`).
+
+- The pasted command is only read: `-url`, `-key` and the code. The address is shown and confirmed
+  before the code is sent, and the control plane still has to prove its key.
+- `claude setup-token` runs in the sign-in microVM with a terminal that the runner makes
+  (`claude.SignIn`). The address it prints comes from the guest, so the runner passes on only
+  https addresses on claude.ai and claude.com. The token goes from the output to the secrets
+  folder; it is in no message to the app, no log and no error.
+- While this Mac waits for approval, the app shows its key's fingerprint as the authorisation code,
+  for its owner to type on the control plane's web page. `factory runner status` still says to read
+  it to the operator, who may approve in a terminal.
+- `app login` signs in again, with the same microVM and checks, and changes nothing else. The old
+  sign-in stays until there is a new one, which a runner that is on uses from its next task.
+- When Claude refuses the sign-in during a task, the runner writes the empty file `signin-refused`
+  into its folder. It counts until a sign-in is saved that is newer, or a turn succeeds
+  (`runner.SignInRefused`). The app then asks the person to sign in again.
+- `app update` reads the newest version from GitHub every 6 hours while the app is
+  open, or when the person asks. The menu bar icon then gets an arrow. It fetches its installer only
+  when the person asks.
+- When the window closes, the input ends, and setup stops with its microVM.
+
 ## The control plane link
 
 `factory runner enroll` first has the server prove that it is the right control plane,
