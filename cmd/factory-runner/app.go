@@ -347,11 +347,6 @@ func appConnect(ctx context.Context, dir config.Dir, wanted bool, c *conversatio
 	}
 }
 
-// trustThePage is trustTheMessage for the app, where the values mostly come from the
-// Connect page and not from a message.
-const trustThePage = "Whoever runs this control plane can give this Mac work. Go on only if this is the address on " +
-	"your Connect page, or if the person who runs your control plane gave it to you."
-
 // appEnroll reports whether this Mac is enrolled now. Without an error, the person
 // said no.
 func appEnroll(ctx context.Context, dir config.Dir, entered string, c *conversation, log io.Writer) (bool, error) {
@@ -363,20 +358,21 @@ func appEnroll(ctx context.Context, dir config.Dir, entered string, c *conversat
 	if err != nil {
 		return false, err
 	}
+	if warning == trustTheMessage {
+		warning = "Please go on only if you know this address."
+	}
 	cfg, err := dir.Load()
 	if err != nil {
 		return false, err
 	}
-	if warning == trustTheMessage {
-		warning = trustThePage
+	allows := "your Claude account. "
+	if len(cfg.Repos) > 0 { // allowed on this Mac before, so tasks can use them at once
+		allows = "your Claude account, and to work on " + plain(strings.Join(cfg.Repos, ", ")) + ". "
 	}
-	repos := "repositories that you allow there"
-	if len(cfg.Repos) > 0 {
-		repos = plain(strings.Join(cfg.Repos, ", ")) + ", and on more that you allow there"
-	}
-	answer, err := c.ask(ctx, appMessage{Ask: "confirm", Text: "Connect this Mac to " + base + "?\n\n" +
-		"It can then have Claude work on " + repos + ", with this Mac's Claude sign-in and GitHub token. " +
-		"It receives progress, questions and results.\n\n" + warning})
+	// The command line says more. This is for people who want one thing to decide.
+	answer, err := c.ask(ctx, appMessage{Ask: "confirm", Text: strings.TrimSpace(
+		"Connect this Mac to the Mindstack factory control plane running at " + base + "?\n\n" +
+			"This will allow you to run tasks from Mindstack factory on your local machine, with " + allows + warning)})
 	if err != nil || answer != "yes" {
 		return false, err
 	}

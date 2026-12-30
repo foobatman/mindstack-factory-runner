@@ -153,7 +153,11 @@ func TestAppSetup(t *testing.T) {
 		}
 		shown = append(shown, m.Step+m.Ask+m.Open+m.Problem+map[bool]string{true: "finished"}[m.Finished]+map[string]string{"": "", "running": "...", "done": "."}[m.State])
 		if m.Ask == "confirm" {
-			has(t, m.Text, cp.url, "Claude sign-in", "the address on your Connect page")
+			if want := "Connect this Mac to the Mindstack factory control plane running at " + cp.url + "?\n\n" +
+				"This will allow you to run tasks from Mindstack factory on your local machine, with your Claude account. " +
+				"Please go on only if you know this address."; m.Text != want {
+				t.Errorf("asks %q", m.Text)
+			}
 		}
 	}
 	want := "connect... connect confirm connect. image... image. signin... https://claude.ai/sign-in code signin. checks... checks. background... background. finished"
