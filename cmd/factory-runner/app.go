@@ -25,7 +25,7 @@ import (
 // before State is set. packaging/app/App.swift reads these names.
 type appMessage struct {
 	Step     string `json:"step,omitempty"`    // connect, image, signin, checks or background
-	Ask      string `json:"ask,omitempty"`     // command, confirm or code; answered with one line
+	Ask      string `json:"ask,omitempty"`     // connect, confirm or code; answered with one line, connect with readEntered's
 	Open     string `json:"open,omitempty"`    // an address for the browser
 	Problem  string `json:"problem,omitempty"` // it asks again after this, or ends
 	Finished bool   `json:"finished,omitempty"`
@@ -135,6 +135,32 @@ func readPasted(text string) (url, key, code string, err error) {
 		return "", "", "", errors.New("that is not the whole command. Copy all of it again, from \"curl\" to the code at the end")
 	}
 	return url, key, code, nil
+}
+
+// readEntered takes the same out of what the app's three fields hold, which it sends as
+// one line of JSON. Somebody who has the command may paste all of it into any of them.
+func readEntered(line string) (address, key, code string, err error) {
+	var in struct{ Address, Key, Code string }
+	json.Unmarshal([]byte(line), &in) // without it all fields are empty
+	fields := []*string{&in.Address, &in.Key, &in.Code}
+	for _, field := range fields {
+		*field = strings.TrimSpace(*field)
+		if strings.Contains(*field, "-key") && strings.ContainsAny(*field, " \t") {
+			if url, key, code, err := readPasted(*field); err == nil {
+				return url, key, code, nil
+			}
+		}
+	}
+	builtin := in.Address == "" && in.Key == "" && builtinURL != ""
+	switch {
+	case in.Code == "" || !builtin && (in.Address == "" || in.Key == ""):
+		return "", "", "", errors.New("enter all three: the address, the key and the code. The Connect page shows them")
+	case !builtin && !pinRe.MatchString(in.Key):
+		return "", "", "", errors.New("that is not the whole key. Copy it again from the Connect page")
+	case !enrollCodeRe.MatchString(in.Code):
+		return "", "", "", errors.New("that is not the whole code. Copy it again from the Connect page: it looks like XXXX-XXXX-XXXX-XXXX")
+	}
+	return in.Address, in.Key, in.Code, nil
 }
 
 // conversation is the app at the other end of standard input and output.
@@ -304,7 +330,7 @@ func appConnect(ctx context.Context, dir config.Dir, wanted bool, c *conversatio
 		return err
 	}
 	for {
-		text, err := c.ask(ctx, appMessage{Ask: "command"})
+		text, err := c.ask(ctx, appMessage{Ask: "connect"})
 		if err != nil {
 			return err
 		}
@@ -320,8 +346,8 @@ func appConnect(ctx context.Context, dir config.Dir, wanted bool, c *conversatio
 
 // appEnroll reports whether this Mac is enrolled now. Without an error, the person
 // said no.
-func appEnroll(ctx context.Context, dir config.Dir, pasted string, c *conversation, log io.Writer) (bool, error) {
-	url, key, code, err := readPasted(pasted)
+func appEnroll(ctx context.Context, dir config.Dir, entered string, c *conversation, log io.Writer) (bool, error) {
+	url, key, code, err := readEntered(entered)
 	if err != nil {
 		return false, err
 	}

@@ -21,8 +21,9 @@ The runner opens no port. Commands arrive as JSON files in
 It runs `factory-runner app setup` and exchanges lines of JSON with it over standard input and
 output, so it opens no port, and it decides nothing itself (`cmd/factory-runner/app.go`).
 
-- The pasted command is only read: `-url`, `-key` and the code. The address is shown and confirmed
-  before the code is sent, and the control plane still has to prove its key.
+- To connect, the app asks for the control plane's address, its key and the code, which the web
+  page shows. A whole command that is pasted into one of the fields is only read, for the same
+  three. The address is shown and confirmed before the code is sent, and the control plane still has to prove its key.
 - `claude setup-token` runs in the sign-in microVM with a terminal that the runner makes
   (`claude.SignIn`). The address it prints comes from the guest, so the runner passes on only
   https addresses on claude.ai and claude.com. The token goes from the output to the secrets
