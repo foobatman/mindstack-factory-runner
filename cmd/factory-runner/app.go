@@ -367,7 +367,7 @@ func appEnroll(ctx context.Context, dir config.Dir, entered string, c *conversat
 	}
 	allows := "your Claude account. "
 	if len(cfg.Repos) > 0 { // allowed on this Mac before, so tasks can use them at once
-		allows = "your Claude account, and to work on " + plain(strings.Join(cfg.Repos, ", ")) + ". "
+		allows = "your Claude account, and to work on " + plain(strings.Join(cfg.Repos, ", ")) + " with your GitHub token. "
 	}
 	// The command line says more. This is for people who want one thing to decide.
 	answer, err := c.ask(ctx, appMessage{Ask: "confirm", Text: strings.TrimSpace(
