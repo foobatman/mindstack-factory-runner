@@ -84,10 +84,12 @@ func (p *Provider) Create(ctx context.Context, s sandbox.Spec) (sandbox.VM, erro
 		m.WithReplace(),
 	}
 	if s.Volume != "" {
+		exists, err := volumeExists(ctx, s.Volume)
+		if err != nil {
+			return nil, fmt.Errorf("look for the task disk: %w", err)
+		}
 		opts = append(opts, m.WithMounts(map[string]m.MountConfig{
-			sandbox.TaskMount: m.Mount.NamedWith(s.Volume, m.MountOptions{}, m.NamedVolumeOptions{
-				Mode: m.NamedVolumeEnsureExists, Kind: m.VolumeKindDisk, SizeMiB: config.TaskDiskMiB,
-			}),
+			sandbox.TaskMount: taskDisk(s.Volume, s.DiskMiB, exists),
 		}))
 	}
 	if s.GitHubToken != "" {
@@ -102,6 +104,34 @@ func (p *Provider) Create(ctx context.Context, s sandbox.Spec) (sandbox.VM, erro
 		return nil, err
 	}
 	return &vm{sb}, nil
+}
+
+// taskDisk mounts a task's volume. A new one gets size, by default
+// config.TaskDiskMiB. An existing one keeps the size it was made with, because
+// microsandbox refuses it if another is asked for, and an earlier release made
+// larger ones.
+func taskDisk(name string, size int, exists bool) m.MountConfig {
+	if exists {
+		return m.Mount.Named(name, m.MountOptions{})
+	}
+	if size == 0 {
+		size = config.TaskDiskMiB
+	}
+	return m.Mount.NamedWith(name, m.MountOptions{}, m.NamedVolumeOptions{
+		Mode: m.NamedVolumeEnsureExists, Kind: m.VolumeKindDisk, SizeMiB: uint32(size),
+	})
+}
+
+func volumeExists(ctx context.Context, name string) (bool, error) {
+	v, err := m.VolumeLocal()
+	if err != nil {
+		return false, err
+	}
+	_, err = v.Get(ctx, name)
+	if m.IsKind(err, m.ErrVolumeNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // RemoveVolume deletes a task volume.

@@ -37,7 +37,7 @@ const usage = `factory runner: run Claude Code tasks in disposable microVMs
 
 Set up, once:
   factory runner setup                    does all of the steps below that are still missing
-  factory runner image build              build the microVM image (10 to 20 minutes)
+  factory runner image build              build the microVM image (about 4 minutes)
   factory runner login                    sign in to Claude (factory runner logout deletes the sign-in)
   factory runner repo add <owner/name>    approve a repository; see also:
                                           factory runner repo list, factory runner repo remove
@@ -50,8 +50,9 @@ Set up, once:
 
 Run:
   factory runner start                    the runner; leave it open in its own terminal
-  brew services start factory-runner
-                                          or keep it in the background (Homebrew install)
+  factory runner background on            or keep it in the background, from login;
+                                          factory runner background off stops that
+  factory runner update                   install the newest version
   factory runner status                   whether it is running and connected, and its tasks
   factory runner logs [-f]                what it has been doing
 

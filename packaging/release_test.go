@@ -1,3 +1,4 @@
+// Package packaging tests the release script against stand-ins for its tools.
 package packaging
 
 import (
@@ -15,13 +16,21 @@ cat "$FAKE/uname"
 `,
 	"make": `#!/bin/sh
 echo "make $*" >> "$FAKE/changes"
+mkdir -p dist
+echo mac > dist/factory-runner-darwin-arm64.tar.gz
 `,
 	"gh": `#!/bin/sh
 case "$1 $2" in
-  "run list") cat "$FAKE/passed" ;;
+  "run list") case "$*" in *linux.yml*) echo 42 ;; *) cat "$FAKE/passed" ;; esac ;;
+  "workflow run") echo "gh $*" >> "$FAKE/changes" ;;
+  "run watch") [ ! -e "$FAKE/linux-fails" ] ;;
+  "run download")
+    while [ "$1" != --dir ]; do shift; done
+    mkdir "$2/a" "$2/b"
+    echo intel > "$2/a/factory-runner-linux-amd64.tar.gz"
+    echo arm > "$2/b/factory-runner-linux-arm64.tar.gz" ;;
   "release list") cat "$FAKE/list" ;;
   "release create") echo "gh $*" >> "$FAKE/changes" ;;
-  "release download") : ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 `,
@@ -34,16 +43,16 @@ func TestRelease(t *testing.T) {
 	}
 	type setup struct {
 		uname, passed, list, answer string
-		dirty, behind, tapFails     bool
+		dirty, behind, linuxFails   bool
 		tagHere, tagElsewhere       string
 		fails                       string
-		made, tapped                string // versions released and put in the tap
+		made                        string // the version released
 	}
 	ok := setup{uname: "Darwin arm64", passed: "1", list: "v0.1.2\nv0.1.10\nv0.1.0-rc.99\nv0.2.7\n", answer: "y\n"}
 	with := func(change func(*setup)) setup { c := ok; change(&c); return c }
 	for name, c := range map[string]setup{
-		"the next number":     with(func(c *setup) { c.made, c.tapped = "v0.1.11", "v0.1.11" }),
-		"the first ever":      with(func(c *setup) { c.list, c.made, c.tapped = "v0.1.0-rc.4\n", "v0.1.1", "v0.1.1" }),
+		"the next number":     with(func(c *setup) { c.made = "v0.1.11" }),
+		"the first ever":      with(func(c *setup) { c.list, c.made = "v0.1.0-rc.4\n", "v0.1.1" }),
 		"answered no":         with(func(c *setup) { c.answer, c.fails = "n\n", "nothing was published" }),
 		"no answer":           with(func(c *setup) { c.answer, c.fails = "", "nothing was published" }),
 		"not a Mac":           with(func(c *setup) { c.uname, c.fails = "Linux x86_64", "needs an Apple silicon Mac" }),
@@ -51,10 +60,8 @@ func TestRelease(t *testing.T) {
 		"not main":            with(func(c *setup) { c.behind, c.fails = true, "not origin/main" }),
 		"Linux checks":        with(func(c *setup) { c.passed, c.fails = "0", "have not passed" }),
 		"the tag is taken":    with(func(c *setup) { c.tagElsewhere, c.fails = "v0.1.11", "already exists" }),
-		"run again":           with(func(c *setup) { c.tagHere, c.tapped = "v0.1.10", "v0.1.10" }),
-		"the tap fails": with(func(c *setup) {
-			c.tapFails, c.made, c.tapped, c.fails = true, "v0.1.11", "v0.1.11", "run this again"
-		}),
+		"Linux build":         with(func(c *setup) { c.linuxFails, c.fails = true, "the Linux build failed" }),
+		"run again":           with(func(c *setup) { c.tagHere, c.fails = "v0.1.10", "already published" }),
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -69,7 +76,7 @@ func TestRelease(t *testing.T) {
 					t.Fatalf("git %v: %v: %s", args, err, out)
 				}
 			}
-			for _, sub := range []string{"bin", "work/packaging/homebrew", "origin"} {
+			for _, sub := range []string{"bin", "work/packaging", "origin"} {
 				if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
 					t.Fatal(err)
 				}
@@ -80,12 +87,7 @@ func TestRelease(t *testing.T) {
 			write(t, filepath.Join(dir, "uname"), c.uname+"\n", 0o600)
 			write(t, filepath.Join(dir, "passed"), c.passed+"\n", 0o600)
 			write(t, filepath.Join(dir, "list"), c.list, 0o600)
-			publish := "#!/bin/sh\necho \"tap $1 $2\" >> \"$FAKE/changes\"\n"
-			if c.tapFails {
-				publish += "exit 1\n"
-			}
 			write(t, filepath.Join(work, "packaging/release.sh"), string(script), 0o700)
-			write(t, filepath.Join(work, "packaging/homebrew/publish.sh"), publish, 0o700)
 			write(t, filepath.Join(work, "VERSION"), "0.1\n", 0o600)
 
 			git("init", "-q", "-b", "main")
@@ -101,6 +103,9 @@ func TestRelease(t *testing.T) {
 			}
 			if c.tagHere != "" {
 				git("push", "-q", "origin", "HEAD:refs/tags/"+c.tagHere)
+			}
+			if c.linuxFails {
+				write(t, filepath.Join(dir, "linux-fails"), "", 0o600)
 			}
 			if c.behind {
 				git("commit", "-qm", "local only", "--allow-empty")
@@ -121,17 +126,25 @@ func TestRelease(t *testing.T) {
 				t.Errorf("changed %q: %s", changes, out)
 			}
 			if c.made != "" {
+				sums, _ := os.ReadFile(filepath.Join(work, "dist/SHA256SUMS"))
+				if strings.Count(string(sums), "\n") != 3 {
+					t.Errorf("checksums: %q", sums)
+				}
 				for _, want := range []string{"make check-mac VERSION=" + c.made + "\n",
-					"gh release create " + c.made + " dist/factory-" + c.made + "-darwin-arm64.tar.gz dist/factory dist/SHA256SUMS", "--prerelease"} {
+					"gh release create " + c.made + " dist/factory-runner-darwin-arm64.tar.gz dist/factory-runner-linux-amd64.tar.gz dist/factory-runner-linux-arm64.tar.gz dist/SHA256SUMS", "--latest",
+					"gh workflow run linux.yml --repo foobatman/mindstack-factory-runner --ref main -f version=" + c.made + " -f commit="} {
 					if !strings.Contains(string(changes), want) {
 						t.Errorf("missing %q in %q", want, changes)
 					}
 				}
 			}
-			tapped := strings.Contains(string(changes), "tap factory-runner-latest "+c.tapped+"\n")
-			if (c.tapped != "" && !tapped) || (c.tapped == "" && strings.Contains(string(changes), "tap ")) {
-				t.Errorf("tap: changed %q", changes)
-			}
 		})
+	}
+}
+
+func write(t *testing.T, path, text string, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(text), mode); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -44,8 +44,12 @@ func (m *Manager) Report(runnerID string) (free, limit int, live []protocol.Live
 		m.Log.Error("memory check", "error", err)
 		return 0, 0, live
 	}
-	limit = cfg.Slots(total)
-	if m.draining || m.remoteDrain || time.Now().Before(m.paused) {
+	limit = cfg.Slots(total, m.CPUs)
+	disk, err := m.FreeDisk()
+	if err != nil {
+		m.Log.Error("disk check", "error", err)
+	}
+	if err != nil || disk < config.DiskReserveMiB || m.draining || m.remoteDrain || time.Now().Before(m.paused) {
 		return 0, limit, live
 	}
 	free = limit - len(m.active) - queued
