@@ -21,8 +21,9 @@ The runner opens no port. Commands arrive as JSON files in
 It runs `factory-runner app setup` and exchanges lines of JSON with it over standard input and
 output, so it opens no port, and it decides nothing itself (`cmd/factory-runner/app.go`).
 
-- The pasted command is only read: `-url`, `-key` and the code. The address is shown and confirmed
-  before the code is sent, and the control plane still has to prove its key.
+- To connect, the app asks for the control plane's address, its key and the code, which the web
+  page shows. A whole command that is pasted into one of the fields is only read, for the same
+  three. The address is shown and confirmed before the code is sent, and the control plane still has to prove its key.
 - `claude setup-token` runs in the sign-in microVM with a terminal that the runner makes
   (`claude.SignIn`). The address it prints comes from the guest, so the runner passes on only
   https addresses on claude.ai and claude.com. The token goes from the output to the secrets
@@ -147,6 +148,17 @@ decoded strictly, everything else leniently.
   does not. So the control plane decides which repositories tasks may use, within what
   the GitHub token can reach. The runner cannot tell who approved. A runner from
   before this command answers `refused_command`.
+- **A task without a repository.** `start` may leave out `repo`, and then also the
+  branch, network profile and token. It needs no approval, gets no GitHub token,
+  whatever is sent later, and reaches Anthropic only (`sandbox.ChatNetwork`). The
+  first prompt tells Claude so (`claude.FirstPrompt`), and not the image, so that no
+  image has to be built again for it. A runner from before this answers
+  `refused_command`.
+- **Repositories.** Each sync names the approved ones (`Repos`, at most 200), so that
+  the owner can choose one at the control plane. A change ends the held call.
+- **Web search.** Claude may use `WebSearch` in every task. Anthropic does the
+  searching, so the microVM reaches no new site, but the words that Claude searches
+  for leave the task.
 - A command from the control plane cannot touch a task started on this Mac, and
   such tasks are never reported to it. Its `drain` stops its own tasks from starting
   and no others.
@@ -303,6 +315,7 @@ away from the commands Claude runs. The scrub needs `bubblewrap` in the image.
 | Running tasks leave the Mac 8 GiB and 2 cores (one task may always run) | `config.MaxTasks` | `TestLimits`, `TestRunningTasksStayWithinTheMac` |
 | No task starts on a disk with less than 20 GiB free. A running one can still fill its 20 GiB (one made by an earlier release, 40 GiB) | `runner.scheduleLocked` | `TestLowDiskHoldsTasks` |
 | Deny-by-default network | `sandbox/network.go`, `msb.network` | `TestChecks` |
+| A task without a repository reaches no GitHub and has no token | `sandbox.ChatNetwork`, `runner.execute` | `TestWithoutARepositoryGitHubIsBlocked`, `TestATaskWithoutARepository` |
 | Only listed names can be looked up, so DNS carries nothing out | `msb.network` | `TestChecks` |
 | GitHub token added outside the guest | `msb.Create` | `TestChecks`, `verify -repo` |
 | Claude token hidden from commands | `claude.Env`, the scrub | `TestCommandsCannotSeeClaudeToken` |

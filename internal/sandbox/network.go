@@ -32,10 +32,10 @@ func direct(names ...string) (h []Host) {
 
 // The highest set of sites this release permits.
 var (
-	baseHosts = append(direct("api.anthropic.com", "platform.claude.com"),
-		inspect("github.com", "api.github.com", "codeload.github.com",
-			"objects.githubusercontent.com", "raw.githubusercontent.com",
-			"release-assets.githubusercontent.com")...)
+	anthropicHosts = direct("api.anthropic.com", "platform.claude.com")
+	baseHosts      = append(slices.Clone(anthropicHosts), inspect("github.com", "api.github.com", "codeload.github.com",
+		"objects.githubusercontent.com", "raw.githubusercontent.com",
+		"release-assets.githubusercontent.com")...)
 	profiles = map[string][]Host{
 		"":       nil,
 		"base":   nil,
@@ -45,6 +45,9 @@ var (
 		"go":     inspect("proxy.golang.org", "sum.golang.org"),
 	}
 )
+
+// ChatNetwork is for a task without a repository: Claude itself, and no other site.
+func ChatNetwork() Network { return Network{Hosts: slices.Clone(anthropicHosts)} }
 
 // NetworkFor returns the base allowlist plus a named profile.
 func NetworkFor(profile string) (Network, error) {

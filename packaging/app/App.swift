@@ -308,6 +308,10 @@ struct Header: View {
 struct SetupView: View {
     @ObservedObject var model: Model
     @State private var typed = ""
+    // Kept while setup goes on, so that a mistake in one does not cost the others.
+    @State private var address = ""
+    @State private var key = ""
+    @State private var code = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -342,9 +346,16 @@ struct SetupView: View {
 
     @ViewBuilder private var question: some View {
         switch model.ask?.ask {
-        case "command":
-            Text("Paste the command that you got to connect this Mac. It starts with \"curl\" and works for 10 minutes.")
-            entry("curl … XXXX-XXXX-XXXX-XXXX", lines: 4)
+        case "connect":
+            Text("Copy these from the Connect page of the Mindstack factory. The code works for 10 minutes. If you got a command instead, paste all of it into Address.")
+                .fixedSize(horizontal: false, vertical: true)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
+                field("Address", "https://…", $address)
+                field("Key", "43 characters", $key)
+                field("Code", "XXXX-XXXX-XXXX-XXXX", $code)
+            }
+            Button("Continue", action: connect).keyboardShortcut(.defaultAction)
+                .disabled((address + key + code).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         case "confirm":
             Text(model.ask?.text ?? "").textSelection(.enabled)
             HStack {
@@ -367,6 +378,21 @@ struct SetupView: View {
             Button("Continue", action: send).keyboardShortcut(.defaultAction)
                 .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
+    }
+
+    private func field(_ name: String, _ prompt: String, _ text: Binding<String>) -> some View {
+        GridRow {
+            Text(name).foregroundStyle(.secondary)
+            TextField(name, text: text, prompt: Text(prompt)).labelsHidden()
+                .textFieldStyle(.roundedBorder).autocorrectionDisabled().onSubmit(connect)
+        }
+    }
+
+    /// Passes the three on as they are. The program checks them, and also takes the whole
+    /// command in one of them.
+    private func connect() {
+        guard model.ask?.ask == "connect", let line = try? JSONEncoder().encode(["address": address, "key": key, "code": code]) else { return }
+        model.answer(String(decoding: line, as: UTF8.self))
     }
 
     private func send() {
@@ -446,7 +472,7 @@ extension StatusView {
     /// The code in a box of its own, since it is what the person has to act on.
     private func authorise(_ code: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Type your authorisation code in the Mindstack factory Connect page, to authorise this runner in the control plane.")
+            Text("Type your authorisation code in the Mindstack factory Connect page, to authorise this runner in the control plane. Don't share it with anybody.")
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Text(code).font(.system(.title, design: .monospaced).weight(.semibold)).textSelection(.enabled)

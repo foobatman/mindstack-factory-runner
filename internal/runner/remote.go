@@ -18,6 +18,22 @@ import (
 // maxBatchBytes keeps a batch of events well under protocol.MaxBodyBytes.
 const maxBatchBytes = 1 << 20
 
+// Repos lists the repositories that this Mac may work on, for its owner to choose from.
+func (m *Manager) Repos() (repos []string) {
+	cfg, err := m.Dir.Load()
+	if err != nil {
+		m.Log.Error("config", "error", err)
+		return nil
+	}
+	repos = []string{}            // none, and not unknown
+	for _, r := range cfg.Repos { // a person can edit the file
+		if protocol.ValidRepo(r) && len(repos) < protocol.MaxRepos {
+			repos = append(repos, r)
+		}
+	}
+	return repos
+}
+
 // Report says how many more tasks this Mac can take, its limit, and which tasks
 // of the enrollment runnerID it still holds.
 func (m *Manager) Report(runnerID string) (free, limit int, live []protocol.LiveTask) {

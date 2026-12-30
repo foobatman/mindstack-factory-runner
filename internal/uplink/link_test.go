@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -144,6 +145,7 @@ type tasks struct {
 	stopped bool
 	renewed []renewal
 	current []string // the enrollments StopOthers was told to keep
+	repos   []string
 }
 
 type renewal struct {
@@ -157,6 +159,11 @@ func (f *tasks) Renew(sent time.Time, length time.Duration) {
 	f.renewed = append(f.renewed, renewal{sent, time.Now(), length})
 }
 
+func (f *tasks) Repos() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.repos
+}
 func (f *tasks) Report(string) (int, int, []protocol.LiveTask) { return 4, 4, nil }
 func (f *tasks) HandleRemote(c *protocol.Command) error {
 	f.mu.Lock()
@@ -283,5 +290,9 @@ func TestCheckURL(t *testing.T) {
 		if _, err := CheckURL(address); (err == nil) != ok {
 			t.Errorf("%s: %v", address, err)
 		}
+	}
+	const pasted = "Address https://factory.example.com" // Go's own words for it help nobody
+	if _, err := CheckURL(pasted); err == nil || !strings.Contains(err.Error(), "is not a control plane address such as") {
+		t.Errorf("%s: %v", pasted, err)
 	}
 }

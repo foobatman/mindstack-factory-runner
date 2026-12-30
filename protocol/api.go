@@ -34,6 +34,8 @@ const (
 	// MaxCommandBytes is the largest command, as signed.
 	MaxCommandBytes = 256 << 10
 	MaxPromptBytes  = 64 << 10
+	// MaxRepos is how many repositories a sync names.
+	MaxRepos = 200
 	// MaxQuestions is the most questions in one round, and MaxOptions the most
 	// suggested answers to one question.
 	MaxQuestions = 4
@@ -97,6 +99,9 @@ type SyncRequest struct {
 	SignedIn  bool       `json:"signed_in"`
 	Live      []LiveTask `json:"live,omitempty"`
 	Acks      []Ack      `json:"acks,omitempty"`
+	// Repos are the ones that the Mac may work on, for its owner to choose from: at
+	// most MaxRepos. It is left out if the runner cannot say, and empty if there are none.
+	Repos []string `json:"repos,omitzero"`
 }
 
 // SyncResponse carries signed commands, oldest first. A command is sent again

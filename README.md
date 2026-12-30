@@ -152,8 +152,9 @@ whoever could take the code there could also change the fingerprint. A notificat
 appears once they have approved it. They have one day.
 
 The runner makes every connection, so no port is opened on your Mac. It accepts
-only signed commands, and runs tasks only for approved repositories. The control plane
-receives each task's events: progress, questions and results. Tasks you start
+only signed commands, and runs tasks only for approved repositories, or for none. The
+control plane receives each task's events (progress, questions and results) and the
+names of the approved repositories, so that you can choose one there. Tasks you start
 with `factory runner task start` stay on your Mac.
 
 - **Approving a repository from the control plane.** A task for a repository that this
@@ -205,10 +206,14 @@ published.
 
 | Profile | Sites (HTTPS only) |
 | --- | --- |
-| always | Anthropic, GitHub and its download hosts |
+| a task without a repository, which only the control plane starts | Anthropic |
+| always, for a repository | Anthropic, GitHub and its download hosts |
 | `node` | npm and Yarn registries |
 | `python` | PyPI |
 | `go` | the Go module proxy |
+
+Claude can also search the web. Anthropic does that, so no site is opened for it, but
+what Claude searches for leaves the task.
 
 GitHub and the registries are inspected. Anthropic is not. Your GitHub token stays
 on the Mac: the microVM holds a placeholder that the filter replaces on requests

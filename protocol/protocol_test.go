@@ -53,14 +53,24 @@ func TestVerify(t *testing.T) {
 	}
 }
 
+func TestATaskNeedsNoRepository(t *testing.T) {
+	if _, err := Decode([]byte(`{"type":"start","task_id":"t1","prompt":"p"}`)); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestDecodeRejects(t *testing.T) {
 	for name, s := range map[string]string{
-		"unknown field": `{"type":"stop","task_id":"t1","shell":"rm -rf /"}`,
-		"unknown type":  `{"type":"exec","task_id":"t1"}`,
-		"bad task id":   `{"type":"stop","task_id":"../x"}`,
-		"bad branch":    `{"type":"start","task_id":"t1","repo":"o/r","branch":"main","prompt":"p"}`,
-		"bad repo":      `{"type":"start","task_id":"t1","repo":"../../etc","branch":"factory/x","prompt":"p"}`,
-		"trailing":      `{"type":"stop","task_id":"t1"}{}`,
+		"unknown field":        `{"type":"stop","task_id":"t1","shell":"rm -rf /"}`,
+		"unknown type":         `{"type":"exec","task_id":"t1"}`,
+		"bad task id":          `{"type":"stop","task_id":"../x"}`,
+		"bad branch":           `{"type":"start","task_id":"t1","repo":"o/r","branch":"main","prompt":"p"}`,
+		"bad repo":             `{"type":"start","task_id":"t1","repo":"../../etc","branch":"factory/x","prompt":"p"}`,
+		"repo without branch":  `{"type":"start","task_id":"t1","repo":"o/r","prompt":"p"}`,
+		"branch without repo":  `{"type":"start","task_id":"t1","branch":"factory/x","prompt":"p"}`,
+		"profile without repo": `{"type":"start","task_id":"t1","network_profile":"node","prompt":"p"}`,
+		"token without repo":   `{"type":"start","task_id":"t1","github_token":"t","prompt":"p"}`,
+		"trailing":             `{"type":"stop","task_id":"t1"}{}`,
 
 		"approval of no repo":     `{"type":"approve_repo","task_id":"t1"}`,
 		"approval of a bad repo":  `{"type":"approve_repo","task_id":"t1","repo":"../../etc"}`,

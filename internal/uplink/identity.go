@@ -156,10 +156,7 @@ func unenrolling(dir config.Dir, runnerID string) bool {
 // that commands, events and the enrollment code never cross a network unencrypted.
 func CheckURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
-	if err != nil {
-		return "", err
-	}
-	if u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
 		return "", fmt.Errorf("%q is not a control plane address such as https://factory.example.com", raw)
 	}
 	ip := net.ParseIP(u.Hostname())
@@ -308,7 +305,7 @@ func Enroll(ctx context.Context, dir config.Dir, address, pin, code, version str
 		} else if c == protocol.CodeClockSkew {
 			err = fmt.Errorf("%s: %w", clockRefusal(clock), err)
 		} else if c == "" {
-			err = fmt.Errorf("%w (the reply may only have been lost: run the same command again)", err)
+			err = fmt.Errorf("%w (the reply may only have been lost: try again with the same code)", err)
 		}
 		return nil, err
 	}

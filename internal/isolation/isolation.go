@@ -69,6 +69,15 @@ func Checks(canary string, token bool, repo string) []Check {
 	return c
 }
 
+// NoRepoChecks returns the checks for a microVM of a task without a repository.
+func NoRepoChecks() []Check {
+	return []Check{
+		{"Anthropic is reachable", "curl -sS -o /dev/null --max-time 15 https://api.anthropic.com/"},
+		{"GitHub is refused", "blocked https://github.com/ && blocked https://api.github.com/ && blocked https://raw.githubusercontent.com/"},
+		{"GitHub cannot be looked up", "unresolved github.com"},
+	}
+}
+
 // Run executes one check as the factory user, with the environment a task's
 // commands would have minus the Claude token. A nil error means it holds.
 func Run(ctx context.Context, vm sandbox.VM, c Check) error {

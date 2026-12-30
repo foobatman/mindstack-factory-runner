@@ -48,10 +48,12 @@ type Command struct {
 	Expires  time.Time   `json:"expires"`
 	Type     CommandType `json:"type"`
 
-	TaskID  string  `json:"task_id,omitempty"`
-	Attempt int     `json:"attempt,omitempty"`
-	Lease   string  `json:"lease,omitempty"`
-	Repo    string  `json:"repo,omitempty"` // owner/name
+	TaskID  string `json:"task_id,omitempty"`
+	Attempt int    `json:"attempt,omitempty"`
+	Lease   string `json:"lease,omitempty"`
+	// Repo is owner/name. A task may have none, and then it has no Branch, Profile or
+	// GitHubToken either: it works with Claude alone.
+	Repo    string  `json:"repo,omitempty"`
 	Branch  string  `json:"branch,omitempty"`
 	Profile string  `json:"network_profile,omitempty"`
 	Prompt  string  `json:"prompt,omitempty"`
@@ -112,6 +114,15 @@ func (c *Command) Validate() error {
 	}
 	switch c.Type {
 	case Start:
+		if c.Prompt == "" {
+			return errors.New("start needs a prompt")
+		}
+		if c.Repo == "" {
+			if c.Branch != "" || c.Profile != "" || c.GitHubToken != "" {
+				return errors.New("a task without a repo has no branch, network profile or GitHub token")
+			}
+			break
+		}
 		if !ValidRepo(c.Repo) {
 			return fmt.Errorf("invalid repo %q", c.Repo)
 		}
@@ -120,9 +131,6 @@ func (c *Command) Validate() error {
 		}
 		if c.Profile != "" && !profileRe.MatchString(c.Profile) {
 			return fmt.Errorf("invalid network profile %q", c.Profile)
-		}
-		if c.Prompt == "" {
-			return errors.New("start needs a prompt")
 		}
 	case ApproveRepo:
 		if !ValidRepo(c.Repo) {

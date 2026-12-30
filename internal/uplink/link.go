@@ -22,6 +22,8 @@ import (
 // Tasks is what the link needs from the task manager.
 type Tasks interface {
 	Report(runnerID string) (free, limit int, live []protocol.LiveTask)
+	// Repos lists the repositories that the Mac may work on.
+	Repos() []string
 	HandleRemote(*protocol.Command) error
 	Unsent(runnerID string, skip map[string]bool) (string, []protocol.Event, error)
 	Delivered(task string, n int)
@@ -427,7 +429,7 @@ func (l *link) post(ctx context.Context, path string, in, out any) error {
 func (l *link) report() protocol.SyncRequest {
 	free, limit, live := l.Tasks.Report(l.id.RunnerID)
 	return protocol.SyncRequest{Version: l.Version, Protocol: protocol.Version, Instance: l.instance, FreeSlots: free, MaxSlots: limit, Live: live,
-		SignedIn: l.SignedIn == nil || l.SignedIn()}
+		Repos: l.Tasks.Repos(), SignedIn: l.SignedIn == nil || l.SignedIn()}
 }
 
 // sync makes one held call: report, then apply whatever comes back. The call is
@@ -462,7 +464,7 @@ func (l *link) sync(ctx context.Context) error {
 			}
 			now := l.report()
 			outdated := now.FreeSlots != in.FreeSlots || now.MaxSlots != in.MaxSlots || now.SignedIn != in.SignedIn ||
-				!slices.Equal(now.Live, in.Live)
+				!slices.Equal(now.Live, in.Live) || !slices.Equal(now.Repos, in.Repos)
 			if outdated && time.Now().Before(keep) || l.changed() {
 				close(stale)
 				abandon()

@@ -52,6 +52,51 @@ func TestReadPasted(t *testing.T) {
 	}
 }
 
+func TestReadEntered(t *testing.T) {
+	const url, code = "https://f.example.com", "AB12-CD34-EF56-GH78"
+	command := "curl -fsSL https://x.example/install.sh | sh -s -- -url " + url + " -key " + aPin + " " + code
+	enter := func(address, key, code string) string {
+		b, _ := json.Marshal(map[string]string{"address": address, "key": key, "code": code})
+		return string(b)
+	}
+	for text, want := range map[string][3]string{
+		enter(url, aPin, code):                   {url, aPin, code},
+		enter(" "+url+" ", aPin+"\t", "\n"+code): {url, aPin, code},
+		// The whole command, in whichever field.
+		enter(command, "", ""):     {url, aPin, code},
+		enter("", command, ""):     {url, aPin, code},
+		enter(url, "abc", command): {url, aPin, code},
+		// A new code goes before that of a command that was left from before.
+		enter(command, "", "NEW1-NEW2-NEW3-NEW4"): {url, aPin, "NEW1-NEW2-NEW3-NEW4"},
+	} {
+		address, key, got, err := readEntered(text)
+		if got := [3]string{address, key, got}; err != nil || got != want {
+			t.Errorf("%s: %q %v", text, got, err)
+		}
+	}
+	for text, want := range map[string]string{
+		"":                                      "all three",
+		"nonsense":                              "all three",
+		command:                                 "all three", // the app sends fields
+		enter("", "", ""):                       "all three",
+		enter(url, "", code):                    "all three",
+		enter("", aPin, code):                   "all three",
+		enter("", "", code):                     "all three", // nothing is built in
+		enter(url, aPin[1:], code):              "not the whole key",
+		enter(url, aPin, code[1:]):              "not the whole code",
+		enter(url, aPin, "1a2b 3c4d 5e6f 7a8b"): "not the whole code",
+	} {
+		if a, k, c, err := readEntered(text); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %q %q %q %v, want %q", text, a, k, c, err, want)
+		}
+	}
+	builtinURL, builtinPin = url, aPin
+	defer func() { builtinURL, builtinPin = "", "" }()
+	if a, k, c, err := readEntered(enter("", "", code)); err != nil || a+k != "" || c != code {
+		t.Errorf("the code alone, for a control plane that is built in: %q %q %q %v", a, k, c, err)
+	}
+}
+
 // standIns are the parts of setup that need a Mac. They note what was done.
 func standIns(done *[]string) appParts {
 	note := func(s string) { *done = append(*done, s) }
@@ -75,8 +120,8 @@ func standIns(done *[]string) appParts {
 	}
 }
 
-func pasted(cp *fakeControlPlane) string {
-	return "sh -s -- -url " + cp.url + " -key " + cp.pin() + " AB12-CD34-EF56-GH78\n"
+func entered(cp *fakeControlPlane) string {
+	return `{"address":"` + cp.url + `","key":"` + cp.pin() + `","code":"AB12-CD34-EF56-GH78"}` + "\n"
 }
 
 func noRepos(t *testing.T, dir config.Dir) {
@@ -91,7 +136,7 @@ func TestAppSetup(t *testing.T) {
 	noRepos(t, dir)
 	var done []string
 	var out bytes.Buffer
-	if err := appSetup(context.Background(), dir, false, standIns(&done), typedAt(t, pasted(cp)+"yes\nthe-code\n"), &out); err != nil {
+	if err := appSetup(context.Background(), dir, false, standIns(&done), typedAt(t, entered(cp)+"yes\nthe-code\n"), &out); err != nil {
 		t.Fatalf("%v\n%s", err, &out)
 	}
 	if got := strings.Join(done, ","); got != "image,signin the-code,checks,background" || !isEnrolled(t, dir) {
@@ -108,10 +153,14 @@ func TestAppSetup(t *testing.T) {
 		}
 		shown = append(shown, m.Step+m.Ask+m.Open+m.Problem+map[bool]string{true: "finished"}[m.Finished]+map[string]string{"": "", "running": "...", "done": "."}[m.State])
 		if m.Ask == "confirm" {
-			has(t, m.Text, cp.url, "Claude sign-in", trustTheMessage)
+			if want := "Connect this Mac to the Mindstack factory control plane running at " + cp.url + "?\n\n" +
+				"This will allow you to run tasks from Mindstack factory on your local machine, with your Claude account. " +
+				"Please go on only if you know this address."; m.Text != want {
+				t.Errorf("asks %q", m.Text)
+			}
 		}
 	}
-	want := "connect... command confirm connect. image... image. signin... https://claude.ai/sign-in code signin. checks... checks. background... background. finished"
+	want := "connect... connect confirm connect. image... image. signin... https://claude.ai/sign-in code signin. checks... checks. background... background. finished"
 	if got := strings.Join(shown, " "); got != want {
 		t.Errorf("showed %s\nwant   %s", got, want)
 	}
@@ -160,11 +209,11 @@ func TestAppSetupAsksAgain(t *testing.T) {
 	noRepos(t, dir)
 	var done []string
 	var out bytes.Buffer
-	typed := "nonsense\n" + pasted(cp) + "no\n" + pasted(cp) + "yes\ncode\n"
+	typed := "nonsense\n" + entered(cp) + "no\n" + entered(cp) + "yes\ncode\n"
 	if err := appSetup(context.Background(), dir, false, standIns(&done), typedAt(t, typed), &out); err != nil || !isEnrolled(t, dir) {
 		t.Fatalf("%v\n%s", err, &out)
 	}
-	if n := strings.Count(out.String(), `"ask":"command"`); n != 3 {
+	if n := strings.Count(out.String(), `"ask":"connect"`); n != 3 {
 		t.Errorf("asked %d times:\n%s", n, &out)
 	}
 	if n := strings.Count(out.String(), `"problem"`); n != 1 {
@@ -175,7 +224,7 @@ func TestAppSetupAsksAgain(t *testing.T) {
 func TestAppSetupConnectsLaterToo(t *testing.T) {
 	dir, cp := freshMac(t) // it has repositories, so it can do without
 	var done []string
-	if err := appSetup(context.Background(), dir, true, standIns(&done), typedAt(t, pasted(cp)+"yes\ncode\n"), io.Discard); err != nil || !isEnrolled(t, dir) {
+	if err := appSetup(context.Background(), dir, true, standIns(&done), typedAt(t, entered(cp)+"yes\ncode\n"), io.Discard); err != nil || !isEnrolled(t, dir) {
 		t.Errorf("%v", err)
 	}
 }
@@ -259,7 +308,7 @@ func TestAppSaysWhatConnectingGives(t *testing.T) {
 	dir, cp := freshMac(t)
 	var done []string
 	var out bytes.Buffer
-	if err := appSetup(context.Background(), dir, true, standIns(&done), typedAt(t, pasted(cp)+"yes\ncode\n"), &out); err != nil {
+	if err := appSetup(context.Background(), dir, true, standIns(&done), typedAt(t, entered(cp)+"yes\ncode\n"), &out); err != nil {
 		t.Fatal(err)
 	}
 	has(t, out.String(), "o/one, o/two", "GitHub token")
@@ -268,7 +317,8 @@ func TestAppSaysWhatConnectingGives(t *testing.T) {
 func TestAppSetupReadsLongText(t *testing.T) {
 	dir, cp := freshMac(t)
 	var done []string
-	long := strings.Repeat("x ", 50000) + pasted(cp)
+	command, _ := json.Marshal(map[string]string{"address": strings.Repeat("x ", 50000) + "-url " + cp.url + " -key " + cp.pin() + " AB12-CD34-EF56-GH78"})
+	long := string(command) + "\n"
 	if err := appSetup(context.Background(), dir, true, standIns(&done), typedAt(t, long+"yes\ncode\n"), io.Discard); err != nil || !isEnrolled(t, dir) {
 		t.Error(err)
 	}
