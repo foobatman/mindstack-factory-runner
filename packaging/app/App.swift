@@ -165,6 +165,7 @@ final class Model: ObservableObject {
     private func findUpdate() async -> Bool {
         guard let data = await run("app", "update", "-check"), let u = try? JSONDecoder().decode(Update.self, from: data) else { return false }
         update = u
+        if u.newer { notice = nil } // it may say that there is none
         return true
     }
 
@@ -571,7 +572,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         menu.addItem(.separator())
         if let u = model.update, u.newer {
             add("Update Available: Install \(u.newest)…", #selector(upgrade), symbol: "arrow.down.circle.fill")
-        } else {
+        } else if s?.needs_setup == false { // the setup page has no place for the answer
             add("Check for Updates…", #selector(checkForUpdates))
         }
         if let s { add("Version \(s.version)", nil) }
