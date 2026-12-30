@@ -510,6 +510,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
     private var window: NSWindow?
     private var item: NSStatusItem?
     private var watching: Set<AnyCancellable> = []
+    private var installer: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = mainMenu()
@@ -517,7 +518,25 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         model.$status.sink { [weak self] in self?.item?.button?.appearsDisabled = !($0?.running ?? false) }.store(in: &watching)
         model.$update.sink { [weak self] in self?.showLogo(update: $0?.newer == true) }.store(in: &watching)
         if !(model.pinned && openedAtLogin()) { showWindow() }
+        stayInFrontAfterInstall()
         Task { await model.start() }
+    }
+
+    /// The installer opens the app while it is in front itself. When it is closed, macOS
+    /// shows what was used before it, over this window, as if the app had closed too.
+    private func stayInFrontAfterInstall() {
+        let id = "com.apple.installer"
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return }
+        installer = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)
+            .filter { ($0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == id }
+            .first()
+            .delay(for: .seconds(0.3), scheduler: DispatchQueue.main) // after macOS has switched
+            .sink { [weak self] _ in
+                guard let window = self?.window, window.isVisible, !window.isMiniaturized else { return }
+                window.orderFrontRegardless() // macOS may refuse to activate the app
+                window.makeKey()
+                NSApp.activate(ignoringOtherApps: true)
+            }
     }
 
     /// Reads from the event that opened the app whether macOS did so at login.
