@@ -19,6 +19,7 @@ user=$(stat -f %Su /dev/console)
 if [ "$user" != root ]; then
   uid=$(id -u "$user")
   pkill -u "$uid" -x FactoryRunner && sleep 1
-  launchctl asuser "$uid" sudo -u "$user" open "$app"
+  # Its window comes when the installer is closed, so it must not take the front now.
+  launchctl asuser "$uid" sudo -u "$user" open -g "$app" --args --after-install
 fi
 exit 0

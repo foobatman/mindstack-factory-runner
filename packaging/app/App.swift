@@ -5,7 +5,7 @@ import Combine
 import ServiceManagement
 import SwiftUI
 
-/// One line from "factory-runner app setup".
+/// One line from "factory-runner app setup" or "app login".
 struct Message: Decodable {
     var step, state, ask, text, open, problem: String?
     var finished: Bool?
@@ -14,7 +14,8 @@ struct Message: Decodable {
 /// What "factory-runner app status" prints.
 struct Status: Decodable {
     var version: String
-    var needs_setup, running, background, turn_on, enrolled: Bool
+    var needs_setup, running, background, turn_on, enrolled, signin_refused: Bool
+    var control_plane, person, runner_id, approval_code: String?
     var lines: [String]
 }
 
@@ -24,6 +25,8 @@ struct Update: Decodable {
     var newer: Bool
     var path: String?
 }
+
+let installerID = "com.apple.installer"
 
 let steps = [
     ("connect", "Connect to your team"),
@@ -36,6 +39,8 @@ let steps = [
 @MainActor
 final class Model: ObservableObject {
     enum Page { case loading, setup, status }
+    /// What the setup page is for.
+    enum Job { case setup, connect, signIn }
 
     @Published var page = Page.loading
     @Published var status: Status?
@@ -44,6 +49,8 @@ final class Model: ObservableObject {
     @Published var address: URL?
     @Published var problem: String?
     @Published var failure: String? // of a button; the next status must not hide it
+    @Published var notice: String? // that something worked
+    @Published var job = Job.setup
     @Published var settingUp = false
     @Published var busy = false
     @Published var doing: String? // while the runner starts or stops
@@ -86,8 +93,8 @@ final class Model: ObservableObject {
         var checked = Date.distantPast, seen = Date()
         while !Task.isCancelled {
             if Date().timeIntervalSince(checked) > 6 * 3600 {
-                checked = Date()
-                if let data = await run("app", "update", "-check") { update = try? JSONDecoder().decode(Update.self, from: data) }
+                // Without internet, as after waking up, it tries again in 10 minutes.
+                checked = await findUpdate() ? Date() : Date().addingTimeInterval(-6 * 3600 + 600)
             }
             try? await Task.sleep(for: .seconds(5))
             // With only the menu bar item to keep up to date, less often is enough.
@@ -114,7 +121,7 @@ final class Model: ObservableObject {
 
     /// Ends a setup that is going on: its program ends when its input does.
     func windowClosed() {
-        visible = false
+        (visible, notice) = (false, nil)
         guard settingUp else { return }
         finishSetup()
         page = .loading
@@ -122,6 +129,7 @@ final class Model: ObservableObject {
 
     func refresh() async {
         if let data = await run("app", "status"), let s = try? JSONDecoder().decode(Status.self, from: data) {
+            if s.signin_refused && status?.signin_refused == false { notice = nil } // it may say the opposite
             status = s
             problem = nil
         } else {
@@ -130,6 +138,7 @@ final class Model: ObservableObject {
     }
 
     func background(on: Bool) async {
+        notice = nil
         (busy, failure, doing) = (true, nil, on ? "Starting the runner…" : "Stopping the runner…")
         // Stopping takes up to 90 seconds, for the microVMs to shut down.
         let worked = await (on ? run("background", "on") : run("app", "stop")) != nil
@@ -155,9 +164,31 @@ final class Model: ObservableObject {
         UserDefaults.standard.set(on, forKey: "menuBar")
     }
 
+    /// Looks for a newer version. Returns whether that worked.
+    private func findUpdate() async -> Bool {
+        guard let data = await run("app", "update", "-check"), let u = try? JSONDecoder().decode(Update.self, from: data) else { return false }
+        update = u
+        if u.newer { notice = nil } // it may say that there is none
+        return true
+    }
+
+    /// The same, for a person who asked and waits for an answer.
+    func checkForUpdates() async {
+        (busy, failure, notice) = (true, nil, nil)
+        let worked = await findUpdate()
+        busy = false
+        if !worked {
+            failure = "The app could not look for updates. Check the internet connection and try again."
+        } else if update?.newer == true {
+            notice = "\(update?.newest ?? "A new version") is available."
+        } else {
+            notice = "You have the newest version."
+        }
+    }
+
     /// Fetches the newest installer and opens it. Returns whether that worked.
     func upgrade() async -> Bool {
-        (busy, failure) = (true, nil)
+        (busy, failure, notice) = (true, nil, nil)
         defer { busy = false }
         if let data = await run("app", "update"), let u = try? JSONDecoder().decode(Update.self, from: data), let path = u.path,
            NSWorkspace.shared.open(URL(fileURLWithPath: path)) {
@@ -168,9 +199,16 @@ final class Model: ObservableObject {
         return false
     }
 
-    func setUp(connect: Bool = false) {
+    func setUp(_ job: Job = .setup) {
+        guard !settingUp else { return }
+        (self.job, notice) = (job, nil)
         (page, states, ask, address, problem, failure, output) = (.setup, [:], nil, nil, nil, nil, Data())
-        let p = program(["app", "setup"] + (connect ? ["-connect"] : [])), inPipe = Pipe(), outPipe = Pipe()
+        let arguments = switch job {
+        case .setup: ["app", "setup"]
+        case .connect: ["app", "setup", "-connect"]
+        case .signIn: ["app", "login"]
+        }
+        let p = program(arguments), inPipe = Pipe(), outPipe = Pipe()
         p.standardInput = inPipe
         p.standardOutput = outPipe
         (setup, input) = (p, inPipe.fileHandleForWriting)
@@ -192,7 +230,7 @@ final class Model: ObservableObject {
         }
     }
 
-    /// Leaves "Connect…".
+    /// Leaves connecting or signing in again. The runner goes on as before.
     func back() {
         finishSetup()
         (page, problem) = (.status, nil)
@@ -216,13 +254,19 @@ final class Model: ObservableObject {
             address = url
             NSWorkspace.shared.open(url)
         }
-        if m.finished == true { page = .status }
+        if m.finished == true {
+            page = .status
+            if job == .signIn {
+                status?.signin_refused = false // the next refresh is a moment away
+                notice = "You are signed in to Claude again. Tasks that failed go on when you send them a message."
+            }
+        }
     }
 
     private func ended(_ p: Process) {
         guard p === setup else { return }
         finishSetup()
-        if page == .setup && problem == nil { problem = "Setup stopped before it was finished." }
+        if page == .setup && problem == nil { problem = job == .signIn ? "Signing in stopped before it was finished." : "Setup stopped before it was finished." }
         Task { if page == .status { await refresh() } }
     }
 
@@ -241,7 +285,9 @@ final class Model: ObservableObject {
 }
 
 extension Status {
-    var title: String { running ? "The runner is on" : background ? "The runner is starting" : "The runner is off" }
+    /// The code to authorise this runner with, while it waits for that.
+    var code: String? { running ? approval_code : nil }
+    var title: String { code != nil ? "Waiting for authorisation" : running ? "The runner is on" : background ? "The runner is starting" : "The runner is off" }
     var on: Bool { running || background }
     /// What the button does, and its icon.
     var action: String { on ? "Stop" : "Start" }
@@ -265,8 +311,8 @@ struct SetupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Header(title: "Set up the factory runner")
-            ForEach(steps, id: \.0) { name, title in
+            Header(title: model.job == .signIn ? "Sign in to Claude again" : "Set up the factory runner")
+            ForEach(steps.filter { model.job != .signIn || $0.0 == "signin" }, id: \.0) { name, title in
                 HStack(spacing: 10) {
                     icon(model.states[name]).frame(width: 18, height: 18)
                     Text(title).foregroundStyle(model.states[name] == nil ? .secondary : .primary)
@@ -276,10 +322,11 @@ struct SetupView: View {
             if let problem = model.problem {
                 Text(problem).foregroundStyle(.red).textSelection(.enabled)
                 if !model.settingUp {
-                    Button("Try again") { model.setUp() }.keyboardShortcut(.defaultAction)
+                    Button("Try again") { model.setUp(model.job) }.keyboardShortcut(.defaultAction)
                 }
             }
             question
+            if model.job != .setup { Button("Back") { model.back() } }
             Spacer(minLength: 0)
         }
     }
@@ -298,7 +345,6 @@ struct SetupView: View {
         case "command":
             Text("Paste the command that you got to connect this Mac. It starts with \"curl\" and works for 10 minutes.")
             entry("curl … XXXX-XXXX-XXXX-XXXX", lines: 4)
-            if model.status?.needs_setup == false { Button("Back") { model.back() } }
         case "confirm":
             Text(model.ask?.text ?? "").textSelection(.enabled)
             HStack {
@@ -332,6 +378,7 @@ struct SetupView: View {
 
 struct StatusView: View {
     @ObservedObject var model: Model
+    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -339,29 +386,38 @@ struct StatusView: View {
                 HStack {
                     Header(title: model.doing ?? s.title)
                     if model.doing == nil {
-                        Image(systemName: s.running ? "checkmark.circle.fill" : "pause.circle.fill")
-                            .foregroundStyle(s.running ? .green : .orange).font(.title2)
+                        Image(systemName: s.code != nil ? "hourglass.circle.fill" : s.running ? "checkmark.circle.fill" : "pause.circle.fill")
+                            .foregroundStyle(s.running && s.code == nil ? .green : .orange).font(.title2)
                     }
                 }
                 if model.doing != nil {
                     Text("This can take up to 90 seconds.").foregroundStyle(.secondary)
+                } else if s.on && s.signin_refused {
+                    EmptyView() // the window has no room for it, and there are more urgent things to read
                 } else if s.on {
                     Text("It stays on when you close this window, and starts again when you log in to this Mac.").foregroundStyle(.secondary)
                 } else {
                     Text("It stays off, also after you log in again, until you start it.").foregroundStyle(.secondary)
                 }
                 if s.running { // otherwise they are advice for the terminal
-                    ForEach(s.lines, id: \.self) { Text($0).textSelection(.enabled) }
+                    if let code = s.code { authorise(code) }
+                    connection(s)
+                }
+                if s.signin_refused {
+                    Label("Claude no longer accepts this Mac's sign-in. Tasks fail until you sign in again.", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                    Button("Sign in to Claude…") { model.setUp(.signIn) }.keyboardShortcut(.defaultAction).disabled(model.busy)
                 }
                 if !s.enrolled {
                     Text("This Mac is not connected to a team.")
-                    Button("Connect…") { model.setUp(connect: true) }
+                    Button("Connect…") { model.setUp(.connect) }.disabled(model.busy)
                 }
             }
             if let problem = model.problem { Text(problem).foregroundStyle(.red).textSelection(.enabled) }
+            if let notice = model.notice { Text(notice).foregroundStyle(.green) }
             if let failure = model.failure { Text(failure).foregroundStyle(.red) }
             Spacer(minLength: 0)
-            Text("For everything else, open Terminal and run: factory runner help").foregroundStyle(.secondary).textSelection(.enabled)
+            Text("For everything else, open Terminal and run `factory runner help`").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
             Toggle("Show in the menu bar", isOn: Binding(get: { model.pinned }, set: { model.pin($0) }))
             Divider()
             HStack {
@@ -369,13 +425,64 @@ struct StatusView: View {
                     Button { Task { await model.background(on: !s.on) } } label: { Label(s.action, systemImage: s.symbol) }
                         .disabled(model.busy)
                     if model.busy { ProgressView().controlSize(.small) }
+                    if !s.signin_refused { // otherwise there is a button above
+                        Button("Sign in to Claude…") { model.setUp(.signIn) }.disabled(model.busy)
+                            .help("Sign in to Claude again, for example with another account")
+                    }
                     Spacer()
                     if let u = model.update, u.newer {
                         Button("Update to \(u.newest)…") { Task { _ = await model.upgrade() } }.disabled(model.busy)
                     } else {
                         Text(s.version).foregroundStyle(.secondary)
+                        Button("Check for updates") { Task { await model.checkForUpdates() } }.disabled(model.busy)
                     }
                 }
+            }
+        }
+    }
+}
+
+extension StatusView {
+    /// The code in a box of its own, since it is what the person has to act on.
+    private func authorise(_ code: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Type your authorisation code in the Mindstack factory Connect page, to authorise this runner in the control plane.")
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text(code).font(.system(.title, design: .monospaced).weight(.semibold)).textSelection(.enabled)
+                    .accessibilityLabel("Authorisation code \(code)")
+                Spacer()
+                Button {
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(code, forType: .string)
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        copied = false
+                    }
+                } label: { Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") }
+            }
+        }
+        .padding(14)
+        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor.opacity(0.4)))
+    }
+
+    /// Which control plane this is, and how the link to it is doing.
+    private func connection(_ s: Status) -> some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 8) {
+            detail("Control plane", s.control_plane)
+            detail("Person", s.person)
+            detail("Runner", s.runner_id)
+            detail("Connection", s.lines.isEmpty ? nil : s.lines.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: "\n"))
+        }
+    }
+
+    @ViewBuilder private func detail(_ name: String, _ value: String?) -> some View {
+        if let value {
+            GridRow {
+                Text(name).foregroundStyle(.secondary)
+                Text(value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -405,13 +512,41 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
     private var window: NSWindow?
     private var item: NSStatusItem?
     private var watching: Set<AnyCancellable> = []
+    private var installer: AnyCancellable?
+    private var waiting = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        waiting = openedByInstaller()
+        if waiting { NSApp.setActivationPolicy(.accessory) } // no icon in the Dock yet
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = mainMenu()
         model.$pinned.sink { [weak self] in self?.showItem($0) }.store(in: &watching)
         model.$status.sink { [weak self] in self?.item?.button?.appearsDisabled = !($0?.running ?? false) }.store(in: &watching)
-        if !(model.pinned && openedAtLogin()) { showWindow() }
+        model.$update.sink { [weak self] in self?.showLogo(update: $0?.newer == true) }.store(in: &watching)
+        if waiting { showWindowAfterInstaller() } else if !(model.pinned && openedAtLogin()) { showWindow() }
         Task { await model.start() }
+    }
+
+    /// Whether the installer opened the app and is still there. A window would then only be in
+    /// its way, and when it is closed, macOS would bring what was used before it over ours.
+    private func openedByInstaller() -> Bool {
+        CommandLine.arguments.contains("--after-install") && !NSRunningApplication.runningApplications(withBundleIdentifier: installerID).isEmpty
+    }
+
+    /// Shows the window when the installer is closed. Opening the app shows it earlier.
+    private func showWindowAfterInstaller() {
+        installer = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)
+            .filter { ($0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == installerID }
+            .first()
+            .delay(for: .seconds(0.3), scheduler: DispatchQueue.main) // after macOS has switched
+            .sink { [weak self] _ in
+                guard let self, self.window == nil else { return }
+                self.showWindow()
+                self.window?.orderFrontRegardless() // macOS may refuse to activate the app
+            }
+        if !openedByInstaller() { showWindow() } // it was closed just before this
     }
 
     /// Reads from the event that opened the app whether macOS did so at login.
@@ -461,19 +596,28 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
             self.item = nil
             return
         }
-        let new = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        new.button?.image = logo()
-        new.button?.toolTip = "Factory Runner"
+        let new = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         new.button?.appearsDisabled = !(model.status?.running ?? false)
         new.menu = NSMenu()
         new.menu?.autoenablesItems = false
         new.menu?.delegate = self
         item = new
+        showLogo(update: model.update?.newer == true)
     }
 
-    /// The M of the logo, from icon.svg, in the colour of the menu bar.
-    private func logo() -> NSImage {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+    private func showLogo(update: Bool) {
+        item?.button?.image = logo(update: update)
+        item?.button?.toolTip = update ? "Factory Runner: update available" : "Factory Runner"
+    }
+
+    /// The M of the logo, from icon.svg, in the colour of the menu bar. With update, an
+    /// arrow in a circle is beside it.
+    private func logo(update: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: update ? 32 : 18, height: 18), flipped: true) { _ in
+            if update {
+                NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)?
+                    .draw(in: NSRect(x: 20, y: 3, width: 12, height: 12), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
             let line = NSBezierPath(), scale = 0.8
             for (i, p) in [(8, 23), (8, 9), (16, 18), (24, 9), (24, 23)].enumerated() {
                 let point = NSPoint(x: 9 + Double(p.0 - 16) * scale, y: 9 + Double(p.1 - 16) * scale)
@@ -485,7 +629,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "Factory Runner"
+        image.accessibilityDescription = update ? "Factory Runner, update available" : "Factory Runner"
         return image
     }
 
@@ -493,19 +637,27 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         menu.removeAllItems()
         func add(_ title: String, _ action: Selector?, symbol: String? = nil) {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
-            (entry.target, entry.isEnabled) = (self, action != nil && !(model.busy && action != #selector(showWindow)))
+            (entry.target, entry.isEnabled) = (self, action != nil && !((model.busy || model.settingUp) && action != #selector(showWindow)))
             entry.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
             menu.addItem(entry)
         }
         let s = model.status
         add(model.doing ?? (s?.needs_setup == true ? "Setup is not finished" : s?.title ?? "Looking…"), nil)
         if let s, !s.needs_setup || s.on { add(s.action, #selector(startOrStop), symbol: s.symbol) }
+        if let s, !s.needs_setup {
+            if s.signin_refused {
+                add("Claude Sign-In Refused: Sign In Again…", #selector(signIn), symbol: "exclamationmark.triangle.fill")
+            } else {
+                add("Sign In to Claude Again…", #selector(signIn))
+            }
+        }
         menu.addItem(.separator())
         if let u = model.update, u.newer {
-            add("Update to \(u.newest)…", #selector(upgrade))
-        } else if let s {
-            add("Version \(s.version)", nil)
+            add("Update Available: Install \(u.newest)…", #selector(upgrade), symbol: "arrow.down.circle.fill")
+        } else if s?.needs_setup == false { // the setup page has no place for the answer
+            add("Check for Updates…", #selector(checkForUpdates))
         }
+        if let s { add("Version \(s.version)", nil) }
         menu.addItem(.separator())
         add("Open Factory Runner…", #selector(showWindow))
         add("Remove from the Menu Bar", #selector(unpin))
@@ -517,6 +669,17 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
             await model.background(on: !s.on)
             if model.failure != nil { showWindow() }
         }
+    }
+
+    @objc private func signIn() {
+        showWindow()
+        model.setUp(.signIn)
+    }
+
+    /// The window shows the answer, because the menu has closed by then.
+    @objc private func checkForUpdates() {
+        showWindow()
+        Task { await model.checkForUpdates() }
     }
 
     @objc private func upgrade() {

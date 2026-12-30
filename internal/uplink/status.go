@@ -381,14 +381,30 @@ type Runner struct {
 // Describe says, for people, how the link to the control plane is doing, a line
 // each.
 func Describe(dir config.Dir, id *Identity, r Runner, now time.Time) []string {
-	s := readStatus(dir)
-	lines := describe(dir, s, id, r, now)
-	if id != nil && s.RunnerID == id.RunnerID && s.Awaiting && s.Disconnected == nil && !id.Copied() {
-		if fingerprint, err := Fingerprint(dir); err == nil {
-			lines = append(lines, "waiting for approval: read this Mac's key fingerprint to the operator, in person or on a call: "+fingerprint)
-		}
+	lines := DescribeLink(dir, id, r, now)
+	if fingerprint := AwaitingApproval(dir, id); fingerprint != "" {
+		lines = append(lines, "waiting for approval: read this Mac's key fingerprint to the operator, in person or on a call: "+fingerprint)
 	}
 	return lines
+}
+
+// DescribeLink is Describe without what it says about an approval.
+func DescribeLink(dir config.Dir, id *Identity, r Runner, now time.Time) []string {
+	return describe(dir, readStatus(dir), id, r, now)
+}
+
+// AwaitingApproval returns the fingerprint of this Mac's key while the Mac waits to be
+// approved with it, and otherwise nothing.
+func AwaitingApproval(dir config.Dir, id *Identity) string {
+	s := readStatus(dir)
+	if id == nil || s.RunnerID != id.RunnerID || !s.Awaiting || s.Disconnected != nil || id.Copied() {
+		return ""
+	}
+	fingerprint, err := Fingerprint(dir)
+	if err != nil {
+		return ""
+	}
+	return fingerprint
 }
 
 func describe(dir config.Dir, s Status, id *Identity, r Runner, now time.Time) []string {
