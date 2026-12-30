@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -61,6 +62,25 @@ var commands = []command{
 		options: plainly(func(ctx context.Context, _ config.Dir, _ []string, c console) error { return backgroundOff(ctx, c.out) })},
 	{name: "update", about: "Installs the newest version and restarts the background runner.",
 		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error { return update(ctx, dir, c.out) })},
+	{name: "app setup", args: "[-connect]", about: "Setup for the Mac app: it talks in lines of JSON. In a terminal, use setup.",
+		options: func(f *flag.FlagSet) action {
+			connect := f.Bool("connect", false, "connect to a control plane also if this Mac can do without")
+			return func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+				return appSetup(ctx, dir, *connect, realParts(dir), c.in, c.out)
+			}
+		}},
+	{name: "app status", about: "Status for the Mac app, in JSON. In a terminal, use status.",
+		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+			exe, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			s, err := appStatus(ctx, dir, exe, realParts(dir).hasImage)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(c.out).Encode(s)
+		})},
 	{name: "image build", about: "Builds the microVM image (about 4 minutes).",
 		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, _ console) error {
 			p, err := msb.Setup(ctx, dir)
