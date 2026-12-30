@@ -32,7 +32,8 @@ output, so it opens no port, and it decides nothing itself (`cmd/factory-runner/
 - When Claude refuses the sign-in during a task, the runner writes the empty file `signin-refused`
   into its folder. It counts until a sign-in is saved that is newer, or a turn succeeds
   (`runner.SignInRefused`). The app then asks the person to sign in again.
-- `app update` reads the newest version from GitHub every 6 hours, and fetches its installer only
+- `app update` reads the newest version from GitHub every 6 hours while the app is
+  open, or when the person asks. The menu bar icon then gets an arrow. It fetches its installer only
   when the person asks.
 - When the window closes, the input ends, and setup stops with its microVM.
 

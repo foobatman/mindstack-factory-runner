@@ -46,7 +46,7 @@ final class Model: ObservableObject {
     @Published var address: URL?
     @Published var problem: String?
     @Published var failure: String? // of a button; the next status must not hide it
-    @Published var notice: String? // that signing in again worked
+    @Published var notice: String? // that something worked
     @Published var job = Job.setup
     @Published var settingUp = false
     @Published var busy = false
@@ -90,8 +90,8 @@ final class Model: ObservableObject {
         var checked = Date.distantPast, seen = Date()
         while !Task.isCancelled {
             if Date().timeIntervalSince(checked) > 6 * 3600 {
-                checked = Date()
-                if let data = await run("app", "update", "-check") { update = try? JSONDecoder().decode(Update.self, from: data) }
+                // Without internet, as after waking up, it tries again in 10 minutes.
+                checked = await findUpdate() ? Date() : Date().addingTimeInterval(-6 * 3600 + 600)
             }
             try? await Task.sleep(for: .seconds(5))
             // With only the menu bar item to keep up to date, less often is enough.
@@ -160,9 +160,30 @@ final class Model: ObservableObject {
         UserDefaults.standard.set(on, forKey: "menuBar")
     }
 
+    /// Looks for a newer version. Returns whether that worked.
+    private func findUpdate() async -> Bool {
+        guard let data = await run("app", "update", "-check"), let u = try? JSONDecoder().decode(Update.self, from: data) else { return false }
+        update = u
+        return true
+    }
+
+    /// The same, for a person who asked and waits for an answer.
+    func checkForUpdates() async {
+        (busy, failure, notice) = (true, nil, nil)
+        let worked = await findUpdate()
+        busy = false
+        if !worked {
+            failure = "The app could not look for updates. Check the internet connection and try again."
+        } else if update?.newer == true {
+            notice = "\(update?.newest ?? "A new version") is available."
+        } else {
+            notice = "You have the newest version."
+        }
+    }
+
     /// Fetches the newest installer and opens it. Returns whether that worked.
     func upgrade() async -> Bool {
-        (busy, failure) = (true, nil)
+        (busy, failure, notice) = (true, nil, nil)
         defer { busy = false }
         if let data = await run("app", "update"), let u = try? JSONDecoder().decode(Update.self, from: data), let path = u.path,
            NSWorkspace.shared.open(URL(fileURLWithPath: path)) {
@@ -399,6 +420,7 @@ struct StatusView: View {
                         Button("Update to \(u.newest)…") { Task { _ = await model.upgrade() } }.disabled(model.busy)
                     } else {
                         Text(s.version).foregroundStyle(.secondary)
+                        Button("Check for updates") { Task { await model.checkForUpdates() } }.disabled(model.busy)
                     }
                 }
             }
@@ -435,6 +457,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         NSApp.mainMenu = mainMenu()
         model.$pinned.sink { [weak self] in self?.showItem($0) }.store(in: &watching)
         model.$status.sink { [weak self] in self?.item?.button?.appearsDisabled = !($0?.running ?? false) }.store(in: &watching)
+        model.$update.sink { [weak self] in self?.showLogo(update: $0?.newer == true) }.store(in: &watching)
         if !(model.pinned && openedAtLogin()) { showWindow() }
         Task { await model.start() }
     }
@@ -486,19 +509,28 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
             self.item = nil
             return
         }
-        let new = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        new.button?.image = logo()
-        new.button?.toolTip = "Factory Runner"
+        let new = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         new.button?.appearsDisabled = !(model.status?.running ?? false)
         new.menu = NSMenu()
         new.menu?.autoenablesItems = false
         new.menu?.delegate = self
         item = new
+        showLogo(update: model.update?.newer == true)
     }
 
-    /// The M of the logo, from icon.svg, in the colour of the menu bar.
-    private func logo() -> NSImage {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+    private func showLogo(update: Bool) {
+        item?.button?.image = logo(update: update)
+        item?.button?.toolTip = update ? "Factory Runner: update available" : "Factory Runner"
+    }
+
+    /// The M of the logo, from icon.svg, in the colour of the menu bar. With update, an
+    /// arrow in a circle is beside it.
+    private func logo(update: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: update ? 32 : 18, height: 18), flipped: true) { _ in
+            if update {
+                NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)?
+                    .draw(in: NSRect(x: 20, y: 3, width: 12, height: 12), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
             let line = NSBezierPath(), scale = 0.8
             for (i, p) in [(8, 23), (8, 9), (16, 18), (24, 9), (24, 23)].enumerated() {
                 let point = NSPoint(x: 9 + Double(p.0 - 16) * scale, y: 9 + Double(p.1 - 16) * scale)
@@ -510,7 +542,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "Factory Runner"
+        image.accessibilityDescription = update ? "Factory Runner, update available" : "Factory Runner"
         return image
     }
 
@@ -534,10 +566,11 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         }
         menu.addItem(.separator())
         if let u = model.update, u.newer {
-            add("Update to \(u.newest)…", #selector(upgrade))
-        } else if let s {
-            add("Version \(s.version)", nil)
+            add("Update Available: Install \(u.newest)…", #selector(upgrade), symbol: "arrow.down.circle.fill")
+        } else {
+            add("Check for Updates…", #selector(checkForUpdates))
         }
+        if let s { add("Version \(s.version)", nil) }
         menu.addItem(.separator())
         add("Open Factory Runner…", #selector(showWindow))
         add("Remove from the Menu Bar", #selector(unpin))
@@ -554,6 +587,12 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
     @objc private func signIn() {
         showWindow()
         model.setUp(.signIn)
+    }
+
+    /// The window shows the answer, because the menu has closed by then.
+    @objc private func checkForUpdates() {
+        showWindow()
+        Task { await model.checkForUpdates() }
     }
 
     @objc private func upgrade() {
