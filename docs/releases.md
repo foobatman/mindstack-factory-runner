@@ -47,8 +47,9 @@ window, and turns the background runner on. [How](architecture.md#the-mac-app)
 - **Menu bar:** with "Show in the menu bar" the app stays there, also after the next login, to start,
   stop and update the runner.
 - **Update:** press "Update to ...", in the app or its menu, which appears when there is a newer
-  release. It fetches the installer, checks its checksum and opens it. Afterwards the app restarts its background runner if that is
-  still the older version. `factory runner update` updates only the terminal programs.
+  release. It fetches the installer, checks its checksum and opens it. Afterwards the app
+  restarts its background runner if that is still the older version. `factory runner update`
+  updates only the terminal programs.
 - **Remove:** press "Stop" in the app and switch the menu bar item off, then move the app to the
   Trash and run `sudo rm /usr/local/bin/factory /usr/local/bin/factory-runner`.
 - **It is not signed yet.** Whoever downloads it has to allow it once, in System Settings >
