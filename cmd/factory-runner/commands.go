@@ -109,8 +109,8 @@ var commands = []command{
 	{name: "verify", args: "[-repo owner/name]", about: "Checks the isolation in a microVM.",
 		options: func(f *flag.FlagSet) action {
 			private := f.String("repo", "", "a private repo your saved GitHub token can read")
-			return func(ctx context.Context, dir config.Dir, _ []string, _ console) error {
-				return verify(ctx, dir, *private)
+			return func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+				return verify(ctx, dir, *private, c.out)
 			}
 		}},
 	{name: "doctor", about: "Checks what this Mac still needs. It changes nothing.",

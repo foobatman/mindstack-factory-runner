@@ -31,6 +31,9 @@ type ExecSpec struct {
 	Stdout    io.Writer
 	Stderr    io.Writer
 	Interrupt <-chan struct{} // closing it sends SIGINT
+	// Typed gives the process a terminal, and types at it what is sent. Everything
+	// it prints then goes to Stdout. It must not be used with Stdin.
+	Typed <-chan []byte
 }
 
 // VM is a running microVM.
