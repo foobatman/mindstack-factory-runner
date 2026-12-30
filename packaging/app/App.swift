@@ -34,6 +34,7 @@ final class Model: ObservableObject {
     @Published var ask: Message?
     @Published var address: URL?
     @Published var problem: String?
+    @Published var failure: String? // of a button; the next status must not hide it
     @Published var settingUp = false
     @Published var busy = false
 
@@ -86,15 +87,15 @@ final class Model: ObservableObject {
     }
 
     func background(on: Bool) async {
-        busy = true
+        (busy, failure) = (true, nil)
         let worked = await run("background", on ? "on" : "off") != nil
         await refresh()
-        if !worked { problem = "The runner could not be turned \(on ? "on" : "off"). Try again." }
+        if !worked { failure = "The runner could not be turned \(on ? "on" : "off"). Try again." }
         busy = false
     }
 
     func setUp(connect: Bool = false) {
-        (page, states, ask, address, problem, output) = (.setup, [:], nil, nil, nil, Data())
+        (page, states, ask, address, problem, failure, output) = (.setup, [:], nil, nil, nil, nil, Data())
         let p = program(["app", "setup"] + (connect ? ["-connect"] : [])), inPipe = Pipe(), outPipe = Pipe()
         p.standardInput = inPipe
         p.standardOutput = outPipe
@@ -115,6 +116,12 @@ final class Model: ObservableObject {
             p.waitUntilExit()
             DispatchQueue.main.async { self?.ended() }
         }
+    }
+
+    /// Leaves "Connect…". The program ends when its input does.
+    func back() {
+        (page, ask, problem) = (.status, nil, nil)
+        try? input?.close()
     }
 
     private func received(_ data: Data) {
@@ -195,6 +202,7 @@ struct SetupView: View {
         case "command":
             Text("Paste the command that you got to connect this Mac. It starts with \"curl\" and works for 10 minutes.")
             entry("curl … XXXX-XXXX-XXXX-XXXX", lines: 4)
+            if model.status?.needs_setup == false { Button("Back") { model.back() } }
         case "confirm":
             Text(model.ask?.text ?? "").textSelection(.enabled)
             HStack {
@@ -241,13 +249,16 @@ struct StatusView: View {
                 if s.background {
                     Text("It stays on when you close this window, and starts again when you log in to this Mac.").foregroundStyle(.secondary)
                 }
-                ForEach(s.lines, id: \.self) { Text($0).textSelection(.enabled) }
+                if s.running { // otherwise they are advice for the terminal
+                    ForEach(s.lines, id: \.self) { Text($0).textSelection(.enabled) }
+                }
                 if !s.enrolled {
                     Text("This Mac is not connected to a team.")
                     Button("Connect…") { model.setUp(connect: true) }
                 }
             }
             if let problem = model.problem { Text(problem).foregroundStyle(.red).textSelection(.enabled) }
+            if let failure = model.failure { Text(failure).foregroundStyle(.red) }
             Spacer(minLength: 0)
             HStack {
                 if let s = model.status {

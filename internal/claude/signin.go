@@ -17,7 +17,8 @@ import (
 var ErrCodeRefused = errors.New("Claude did not accept that code. Codes work once and not for long: sign in again to get a new one")
 
 const (
-	// addressWait is how long Claude Code may take to print the address.
+	// addressWait is how long Claude Code may take to print the address, and later to
+	// take the code.
 	addressWait = 2 * time.Minute
 	// enterAfter separates the code from the Enter key. In one piece, Claude Code
 	// takes both for pasted text and does not go on.
@@ -125,8 +126,11 @@ func SignIn(ctx context.Context, vm sandbox.VM, open func(address string), code 
 		}
 		time.Sleep(enterAfter)
 	}
+	late = time.After(addressWait)
 	for {
 		select {
+		case <-late:
+			return "", errors.New("Claude did not answer after the code. Check the internet connection and try again")
 		case <-out.changed:
 			if strings.Contains(escapeRe.ReplaceAllString(out.text(), " "), "OAuth error") {
 				return "", ErrCodeRefused

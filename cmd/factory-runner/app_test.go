@@ -25,9 +25,10 @@ const (
 func TestReadPasted(t *testing.T) {
 	for text, want := range map[string][3]string{
 		"curl -fsSL https://raw.githubusercontent.com/x/install.sh | sh -s -- -url https://f.example.com -key " + aPin + " AB12-CD34-EF56-GH78": {"https://f.example.com", aPin, "AB12-CD34-EF56-GH78"},
-		"  factory runner enroll -url https://f.example.com -key " + aPin + "\n  CODE ":                                                         {"https://f.example.com", aPin, "CODE"},
-		"factory runner setup --url='https://f.example.com' --key=\"" + aPin + "\" 'CODE'":                                                      {"https://f.example.com", aPin, "CODE"},
-		"-key -starts-with-a-dash -url https://f.example.com CODE":                                                                              {"https://f.example.com", "-starts-with-a-dash", "CODE"},
+		"  factory runner enroll -url https://f.example.com -key " + aPin + "\n  AB12-CD34-EF56-GH78 ":                                          {"https://f.example.com", aPin, "AB12-CD34-EF56-GH78"},
+		"factory runner setup --url='https://f.example.com' --key=\"" + aPin + "\" 'AB12-CD34-EF56-GH78'":                                       {"https://f.example.com", aPin, "AB12-CD34-EF56-GH78"},
+		"-key -starts-with-a-dash -url https://f.example.com AB12-CD34-EF56-GH78":                                                               {"https://f.example.com", "-starts-with-a-dash", "AB12-CD34-EF56-GH78"},
+		"Hi! -url https://f.example.com -key " + aPin + " AB12-CD34-EF56-GH78 Thanks\nIt works for 10 minutes":                                  {"https://f.example.com", aPin, "AB12-CD34-EF56-GH78"},
 		"AB12-CD34-EF56-GH78": {"", "", "AB12-CD34-EF56-GH78"},
 	} {
 		url, key, code, err := readPasted(text)
@@ -35,7 +36,7 @@ func TestReadPasted(t *testing.T) {
 			t.Errorf("%q: %q %v", text, got, err)
 		}
 	}
-	for _, text := range []string{"", "   ", "hello there", "sh -s -- -url https://f.example.com -key " + aPin, "-url https://f.example.com -key", "-url a -key b $(rm x)", "https://f.example.com"} {
+	for _, text := range []string{"", "   ", "hello there", "sh -s -- -url https://f.example.com -key " + aPin, "-url https://f.example.com -key", "-url a -key b $(rm x)", "-url https://f.example.com -key " + aPin + " AB12-CD34-E", "https://f.example.com"} {
 		if url, key, code, err := readPasted(text); err == nil {
 			t.Errorf("%q: %q %q %q", text, url, key, code)
 		}
@@ -59,13 +60,14 @@ func standIns(done *[]string) appParts {
 			note("signin " + c)
 			return appToken, err
 		},
+		elsewhere:  func() (bool, error) { return false, nil },
 		verify:     func(context.Context, io.Writer) error { note("checks"); return nil },
 		background: func(context.Context, io.Writer) error { note("background"); return nil },
 	}
 }
 
 func pasted(cp *fakeControlPlane) string {
-	return "sh -s -- -url " + cp.url + " -key " + cp.pin() + " CODE\n"
+	return "sh -s -- -url " + cp.url + " -key " + cp.pin() + " AB12-CD34-EF56-GH78\n"
 }
 
 func noRepos(t *testing.T, dir config.Dir) {
@@ -205,6 +207,8 @@ func TestAppSetupEndsWithItsInput(t *testing.T) {
 }
 
 func TestAppSetupStaysOutOfAnother(t *testing.T) {
+	defer func(d time.Duration) { setupWait = d }(setupWait)
+	setupWait = 10 * time.Millisecond
 	dir, _ := freshMac(t)
 	other, err := lockSetup(dir)
 	if err != nil {
@@ -215,6 +219,65 @@ func TestAppSetupStaysOutOfAnother(t *testing.T) {
 	var out bytes.Buffer
 	if err := appSetup(context.Background(), dir, false, standIns(&done), blocked(t), &out); err == nil || len(done) != 0 {
 		t.Errorf("%v, did %q", err, done)
+	}
+}
+
+// A window that was just closed may still be stopping its microVM.
+func TestAppSetupWaitsForTheOneBefore(t *testing.T) {
+	dir, _ := freshMac(t)
+	other, err := lockSetup(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(200*time.Millisecond, func() { other.Close() })
+	var done []string
+	if err := appSetup(context.Background(), dir, false, standIns(&done), typedAt(t, "code\n"), io.Discard); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAppSetupLeavesTheTerminalsServiceAlone(t *testing.T) {
+	dir, _ := freshMac(t)
+	var done []string
+	parts := standIns(&done)
+	parts.elsewhere = func() (bool, error) { return true, nil }
+	if err := appSetup(context.Background(), dir, false, parts, typedAt(t, "code\n"), io.Discard); err != nil || strings.Join(done, ",") != "image,signin code,checks" {
+		t.Errorf("%v, did %q", err, done)
+	}
+}
+
+func TestAppSaysWhatConnectingGives(t *testing.T) {
+	dir, cp := freshMac(t)
+	var done []string
+	var out bytes.Buffer
+	if err := appSetup(context.Background(), dir, true, standIns(&done), typedAt(t, pasted(cp)+"yes\ncode\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	has(t, out.String(), "o/one, o/two", "GitHub token")
+}
+
+func TestAppSetupReadsLongText(t *testing.T) {
+	dir, cp := freshMac(t)
+	var done []string
+	long := strings.Repeat("x ", 50000) + pasted(cp)
+	if err := appSetup(context.Background(), dir, true, standIns(&done), typedAt(t, long+"yes\ncode\n"), io.Discard); err != nil || !isEnrolled(t, dir) {
+		t.Error(err)
+	}
+}
+
+func TestServiceProgram(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if exists, ours, err := service("/a&b/factory-runner"); exists || ours || err != nil {
+		t.Errorf("none: %v %v %v", exists, ours, err)
+	}
+	path, _ := agentPath()
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	os.WriteFile(path, []byte(agentPlist("/a&b/factory-runner", "", "/log")), 0o600)
+	if exists, ours, err := service("/a&b/factory-runner"); !exists || !ours || err != nil {
+		t.Errorf("ours: %v %v %v", exists, ours, err)
+	}
+	if exists, ours, _ := service("/b/factory-runner"); !exists || ours {
+		t.Errorf("another's: %v %v", exists, ours)
 	}
 }
 
@@ -231,7 +294,7 @@ func TestAppStatus(t *testing.T) {
 		}
 		return s
 	}
-	service := func(exe string) {
+	useService := func(exe string) {
 		t.Helper()
 		path, _ := agentPath()
 		os.MkdirAll(filepath.Dir(path), 0o700)
@@ -263,11 +326,11 @@ func TestAppStatus(t *testing.T) {
 	defer lock.Close()
 	started := func(v string) { os.WriteFile(dir.Path("logs", "runner.version"), []byte(v+"\n"), 0o600) }
 	started("v0.0.1")
-	service("/another/factory-runner")
+	useService("/another/factory-runner")
 	if s := status(); !s.Running || !s.Background || s.Restart {
 		t.Errorf("the terminal's service is left alone: %+v", s)
 	}
-	service("/the/app/factory-runner")
+	useService("/the/app/factory-runner")
 	if s := status(); !s.Restart {
 		t.Errorf("an update was installed: %+v", s)
 	}

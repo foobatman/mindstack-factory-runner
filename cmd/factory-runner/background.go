@@ -64,6 +64,20 @@ func agentPlist(exe, factoryHome, errorLog string) string {
 `
 }
 
+// service says whether there is a background service, and whether it runs exe. The
+// Mac app and the terminal programs share one, which belongs to who turned it on last.
+func service(exe string) (exists, ours bool, err error) {
+	path, err := agentPath()
+	if err != nil {
+		return false, false, err
+	}
+	plist, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, false, nil
+	}
+	return err == nil, bytes.Contains(plist, []byte("<string>"+escaped(exe)+"</string>")), err
+}
+
 func launchctl(ctx context.Context, args ...string) error {
 	out, err := exec.CommandContext(ctx, "/bin/launchctl", args...).CombinedOutput()
 	if err != nil {
@@ -202,11 +216,9 @@ func update(ctx context.Context, dir config.Dir, out io.Writer) error {
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("the update failed: %w", err)
 	}
-	path, err := agentPath()
-	if err != nil {
+	if _, ours, err := service(exe); err != nil {
 		return err
-	}
-	if _, err := os.Stat(path); err == nil {
+	} else if ours {
 		return backgroundOn(ctx, dir, out)
 	}
 	if runnerRunning(dir) {

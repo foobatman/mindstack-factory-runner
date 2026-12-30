@@ -4,7 +4,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,7 +22,7 @@ import (
 )
 
 // appMessage is one line of JSON from "app setup". One of the fields before State
-// is set. packaging/app/main.swift reads these names.
+// is set. packaging/app/App.swift reads these names.
 type appMessage struct {
 	Step     string `json:"step,omitempty"`    // connect, image, signin, checks or background
 	Ask      string `json:"ask,omitempty"`     // command, confirm or code; answered with one line
@@ -52,6 +51,8 @@ type appParts struct {
 	signIn     func(ctx context.Context, open func(string), code func(context.Context) (string, error)) (string, error)
 	verify     func(context.Context, io.Writer) error
 	background func(context.Context, io.Writer) error
+	// elsewhere says that the background service runs another copy of this program.
+	elsewhere func() (bool, error)
 }
 
 func realParts(dir config.Dir) appParts {
@@ -82,14 +83,24 @@ func realParts(dir config.Dir) appParts {
 		},
 		verify:     func(ctx context.Context, out io.Writer) error { return verify(ctx, dir, "", out) },
 		background: func(ctx context.Context, out io.Writer) error { return backgroundOn(ctx, dir, out) },
+		elsewhere: func() (bool, error) {
+			exe, err := os.Executable()
+			if err != nil {
+				return false, err
+			}
+			exists, ours, err := service(exe)
+			return exists && !ours, err
+		},
 	}
 }
 
-var (
-	enrollCodeRe = regexp.MustCompile(`\A[A-Za-z0-9-]+\z`)
-	// aloneRe is a code that was pasted without the rest of the command.
-	aloneRe = regexp.MustCompile(`\A[A-Za-z0-9]{4}(-[A-Za-z0-9]{4}){3}\z`)
-)
+// enrollCodeRe is a whole code, so that neither one that was cut short nor a word
+// that was copied with the command is taken for one.
+var enrollCodeRe = regexp.MustCompile(`\A[A-Za-z0-9]{4}(-[A-Za-z0-9]{4}){3}\z`)
+
+// setupWait is how long to wait for another setup. A window that was just closed may
+// still be stopping its microVM.
+var setupWait = 45 * time.Second
 
 // readPasted takes the address, the key and the code out of the command that comes
 // with a code. The command itself is never run.
@@ -102,17 +113,18 @@ func readPasted(text string) (url, key, code string, err error) {
 		name, value, inline := strings.Cut(words[i], "=")
 		into := map[string]*string{"-url": &url, "--url": &url, "-key": &key, "--key": &key}[name]
 		if into == nil {
-			code = words[i] // the last word that is not part of an option
+			if enrollCodeRe.MatchString(words[i]) {
+				code = words[i]
+			}
 			continue
 		}
-		code = ""
 		if !inline && i+1 < len(words) {
 			i++
 			value = words[i]
 		}
 		*into = strings.Trim(value, `"'`)
 	}
-	if !enrollCodeRe.MatchString(code) || url == "" && !aloneRe.MatchString(code) {
+	if code == "" {
 		return "", "", "", errors.New("that is not the whole command. Copy all of it again, from \"curl\" to the code at the end")
 	}
 	return url, key, code, nil
@@ -155,7 +167,9 @@ func appSetup(ctx context.Context, dir config.Dir, connect bool, parts appParts,
 	typed := make(chan string)
 	go func() {
 		defer cancel()
-		for lines := bufio.NewScanner(in); lines.Scan(); {
+		lines := bufio.NewScanner(in)
+		lines.Buffer(nil, 1<<20) // people paste more than the command
+		for lines.Scan() {
 			select {
 			case typed <- lines.Text():
 			case <-ctx.Done():
@@ -191,14 +205,27 @@ func appSteps(ctx context.Context, dir config.Dir, connect bool, parts appParts,
 	if err := appMachine(ctx, dir, parts, c, log); err != nil {
 		return err
 	}
-	return c.step("background", func() error { return parts.background(ctx, log) })
+	return c.step("background", func() error {
+		// The terminal's service goes on by itself now that setup is complete.
+		if elsewhere, err := parts.elsewhere(); elsewhere || err != nil {
+			return err
+		}
+		return parts.background(ctx, log)
+	})
 }
 
 // appMachine does the steps that use microVMs, with the setup lock held.
 func appMachine(ctx context.Context, dir config.Dir, parts appParts, c *conversation, log io.Writer) error {
 	during, err := lockSetup(dir)
-	if err != nil {
-		return err
+	for late := time.Now().Add(setupWait); err != nil; during, err = lockSetup(dir) {
+		if time.Now().After(late) {
+			return errors.New("another setup is running on this Mac, maybe in Terminal. Wait for it, then try again")
+		}
+		select {
+		case <-time.After(100 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	defer during.Close()
 	if err := c.step("image", func() error {
@@ -261,8 +288,16 @@ func appEnroll(ctx context.Context, dir config.Dir, pasted string, c *conversati
 	if err != nil {
 		return false, err
 	}
+	cfg, err := dir.Load()
+	if err != nil {
+		return false, err
+	}
+	repos := "repositories that you allow there"
+	if len(cfg.Repos) > 0 {
+		repos = plain(strings.Join(cfg.Repos, ", ")) + ", and on more that you allow there"
+	}
 	answer, err := c.ask(ctx, appMessage{Ask: "confirm", Text: "Connect this Mac to " + base + "?\n\n" +
-		"It can then have Claude work on repositories that you allow there, with this Mac's Claude sign-in. " +
+		"It can then have Claude work on " + repos + ", with this Mac's Claude sign-in and GitHub token. " +
 		"It receives progress, questions and results.\n\n" + warning})
 	if err != nil || answer != "yes" {
 		return false, err
@@ -294,13 +329,11 @@ func appStatus(ctx context.Context, dir config.Dir, exe string, hasImage func(co
 		}
 		s.NeedsSetup = !image
 	}
-	path, err := agentPath()
+	exists, ours, err := service(exe)
 	if err != nil {
 		return s, err
 	}
-	service, err := os.ReadFile(path)
-	s.Background = err == nil
-	s.Restart = s.Running && runnerVersion(dir) != version && bytes.Contains(service, []byte("<string>"+escaped(exe)+"</string>"))
+	s.Background, s.Restart = exists, ours && s.Running && runnerVersion(dir) != version
 	link, err := connection(dir, s.Running, time.Now())
 	if err != nil {
 		return s, err
