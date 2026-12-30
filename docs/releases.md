@@ -46,6 +46,7 @@ window, and turns the background runner on. [How](architecture.md#the-mac-app)
   on, also one that is open in Terminal, and puts its tasks back in the queue. It then stays off,
   also after a login or an update, until "Start". `factory runner background off` does the same
   for the background runner alone.
+- **After the install** the app opens, and shows its window when the installer is closed.
 - **In the terminal** `factory runner` works too: the installer puts links to the app's program in
   `/usr/local/bin`, unless something else has those names there.
 - **Menu bar:** with "Show in the menu bar" the app stays there, also after the next login, to start,

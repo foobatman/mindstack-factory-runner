@@ -546,6 +546,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
                 self.showWindow()
                 self.window?.orderFrontRegardless() // macOS may refuse to activate the app
             }
+        if !openedByInstaller() { showWindow() } // it was closed just before this
     }
 
     /// Reads from the event that opened the app whether macOS did so at login.
