@@ -1,0 +1,11 @@
+#!/bin/sh
+# Opens the app for the person at the Mac. This runs as root; the app must not.
+# An older one that is still open is closed first. The background runner goes on
+# until the new app restarts it.
+user=$(stat -f %Su /dev/console)
+if [ "$user" != root ]; then
+  uid=$(id -u "$user")
+  pkill -u "$uid" -x FactoryRunner && sleep 1
+  launchctl asuser "$uid" sudo -u "$user" open "/Applications/Factory Runner.app"
+fi
+exit 0

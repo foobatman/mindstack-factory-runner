@@ -49,7 +49,7 @@ gh run download "$run" --repo "$repo" --dir "$linux"
 for arch in amd64 arm64; do
   cp "$linux"/*/factory-runner-linux-$arch.tar.gz dist/ || fail "there is no Linux build for $arch"
 done
-(cd dist && shasum -a 256 *.tar.gz > SHA256SUMS)
+(cd dist && shasum -a 256 *.tar.gz *.pkg > SHA256SUMS)
 
 echo
 echo "version: $version"
@@ -57,6 +57,6 @@ echo "commit:  $(git log -1 --format='%H %s')"
 printf 'Publish this for everybody? [y/N] '
 read -r answer || answer=
 case $answer in y | Y | yes) ;; *) fail "nothing was published" ;; esac
-gh release create "$version" dist/factory-runner-darwin-arm64.tar.gz \
+gh release create "$version" dist/factory-runner-darwin-arm64.tar.gz dist/factory-runner-darwin-arm64.pkg \
   dist/factory-runner-linux-amd64.tar.gz dist/factory-runner-linux-arm64.tar.gz dist/SHA256SUMS \
   --repo "$repo" --target "$commit" --title "$version" --latest --generate-notes

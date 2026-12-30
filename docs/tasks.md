@@ -63,6 +63,9 @@ tests pass on Linux. "Proved" means it was seen working for real.
   Done, without signing ([releases.md](releases.md)): one command to install, connect and
   start at login, `factory runner update`, and a question notification. Still to do:
   signing, and updates that apply and roll back themselves
+- C8a Mac app and `.pkg` for people who do not use Terminal: written, unsigned
+  ([releases.md](releases.md#the-mac-installer)). Still to do: an Apple Developer account to sign
+  it with, updates by themselves, and the same for remote Linux VMs (systemd, and how to sign in)
 - C9 Prebuilt guest image: the release pipeline builds it once for ARM and Intel,
   runs `make integration` on it, and publishes it by digest. Laptops download it
   during setup, before `factory runner login`, and in the background when an update

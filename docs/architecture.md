@@ -15,6 +15,20 @@ The runner opens no port. Commands arrive as JSON files in
 `~/.mindstack-factory/spool`, or from the control plane as the same
 `protocol.Command`, signed.
 
+## The Mac app
+
+`packaging/app/App.swift` is a window around the same `factory-runner`, which is inside the app.
+It runs `factory-runner app setup` and exchanges lines of JSON with it over standard input and
+output, so it opens no port, and it decides nothing itself (`cmd/factory-runner/app.go`).
+
+- The pasted command is only read: `-url`, `-key` and the code. The address is shown and confirmed
+  before the code is sent, and the control plane still has to prove its key.
+- `claude setup-token` runs in the sign-in microVM with a terminal that the runner makes
+  (`claude.SignIn`). The address it prints comes from the guest, so the runner passes on only
+  https addresses on claude.ai and claude.com. The token goes from the output to the secrets
+  folder; it is in no message to the app, no log and no error.
+- When the window closes, the input ends, and setup stops with its microVM.
+
 ## The control plane link
 
 `factory runner enroll` first has the server prove that it is the right control plane,

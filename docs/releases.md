@@ -34,6 +34,25 @@ starts it. It runs as you, from login, never as root. `background off` stops and
 The log is `~/.mindstack-factory/logs/runner.log`, moved to `runner.log.1` at 10 MB. Crashes
 also reach `crash.log` there.
 
+## The Mac installer
+
+A release also has `factory-runner-darwin-arm64.pkg`, which `packaging/pkg.sh` makes. It puts
+`Factory Runner.app` in `/Applications` and opens it. The app does the same setup as above in a
+window, and turns the background runner on. [How](architecture.md#the-mac-app)
+
+- **It does not replace the terminal programs,** and both can be on one Mac. They share the
+  sign-in, the tasks and the one background runner, which belongs to whichever turned it on last.
+- **Update:** open a newer installer. The app then restarts its background runner if that is
+  still the older version. `factory runner update` updates only the terminal programs.
+- **Remove:** press "Turn off" in the app, then move it to the Trash.
+- **It is not signed yet.** Whoever downloads it has to allow it once, in System Settings >
+  Privacy & Security. To sign it you need an Apple Developer account, its "Developer ID
+  Application" and "Developer ID Installer" certificates in the keychain, and
+  `xcrun notarytool store-credentials`. Then set `FACTORY_SIGN_APP`, `FACTORY_SIGN_INSTALLER`
+  and `FACTORY_NOTARY_PROFILE` for `make release`. **This part has never been run.**
+
+If setup fails in the app, what the steps printed is in `~/.mindstack-factory/logs/setup.log`.
+
 ## Publish a release
 
 **Merging publishes nothing**, because CI is Linux only. On an Apple silicon Mac with a
@@ -57,6 +76,6 @@ A version is `v<VERSION>.<n>`, one above the last one published, such as `v0.1.7
 one before it as the latest, and new installations and updates get that:
 `gh release edit <version> --latest`.
 
-The files are `factory-runner-darwin-arm64.tar.gz`, `factory-runner-linux-amd64.tar.gz`,
-`factory-runner-linux-arm64.tar.gz` and `SHA256SUMS`. The installer finds them
+The files are `factory-runner-darwin-arm64.tar.gz`, `factory-runner-darwin-arm64.pkg`, `factory-runner-linux-amd64.tar.gz`,
+`factory-runner-linux-arm64.tar.gz` and `SHA256SUMS`. The installer and the app's update link find them
 by these names, so do not change them. They must stay public.

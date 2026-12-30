@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+	<title>Factory Runner</title>
+	<options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+	<domains enable_localSystem="true"/>
+	<volume-check>
+		<allowed-os-versions><os-version min="14.0"/></allowed-os-versions>
+	</volume-check>
+	<choices-outline><line choice="default"/></choices-outline>
+	<choice id="default" title="Factory Runner"><pkg-ref id="com.mindstack.factory-runner.app"/></choice>
+	<pkg-ref id="com.mindstack.factory-runner.app">app.pkg</pkg-ref>
+</installer-gui-script>

@@ -38,6 +38,12 @@ and the free disk.
 [docs/releases.md](docs/releases.md) says how one is made, and what setup and the background
 runner do.
 
+## The Mac app
+
+`make pkg` makes `dist/factory-runner-darwin-arm64.pkg`, an installer for people who do not use
+Terminal. The app in it sets up the runner in a window and keeps it on; the runner is the same
+program. [How it works](docs/architecture.md#the-mac-app)
+
 ## Tests
 
 `make test` runs the unit tests. `make integration` boots real microVMs and
