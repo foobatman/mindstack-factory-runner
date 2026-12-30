@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -311,7 +312,7 @@ func taskLine(t runner.Task) string {
 	if paused(t) {
 		state = "paused"
 	}
-	return fmt.Sprintf("%s  %-8s %s  %s", t.ID, state, t.Repo, note)
+	return fmt.Sprintf("%s  %-8s %s  %s", t.ID, state, cmp.Or(t.Repo, "no repository"), note)
 }
 
 // paused reports whether a task waits for contact with the control plane.

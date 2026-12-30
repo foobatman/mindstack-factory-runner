@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -324,5 +325,46 @@ func TestShortLeaseIsRaised(t *testing.T) {
 	}
 	if n := strings.Count(out.String(), "lease"); n != 1 {
 		t.Errorf("logged %d times: %s", n, out)
+	}
+}
+
+// The control plane offers these to the Mac's owner, so it hears of a change at once
+// and not only when a held call ends.
+func TestRepositoriesAreReported(t *testing.T) {
+	s, dir, _ := enrolled(t)
+	last := func() []string {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if len(s.syncs) == 0 {
+			return nil
+		}
+		return s.syncs[len(s.syncs)-1].Repos
+	}
+	f := &tasks{repos: []string{"o/r", "o/s"}}
+	s.hook = func(w http.ResponseWriter, path string, body []byte) bool {
+		if path != protocol.PathSync {
+			return false
+		}
+		var in protocol.SyncRequest
+		json.Unmarshal(body, &in)
+		s.syncs = append(s.syncs, in)
+		if len(s.syncs) == 2 { // the first is not held
+			s.mu.Unlock()
+			time.Sleep(3 * time.Second)
+			s.mu.Lock()
+		}
+		json.NewEncoder(w).Encode(protocol.SyncResponse{LeaseSeconds: 60})
+		return true
+	}
+	linked(t, quick(dir, f, &logs{}))
+	eventually(t, "both are reported", func() bool { return slices.Equal(last(), []string{"o/r", "o/s"}) })
+	eventually(t, "a held call", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.syncs) >= 2 })
+	f.mu.Lock()
+	f.repos = []string{"o/s"}
+	f.mu.Unlock()
+	began := time.Now()
+	eventually(t, "the removal is reported", func() bool { return slices.Equal(last(), []string{"o/s"}) })
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("after %s", took)
 	}
 }

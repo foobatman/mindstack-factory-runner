@@ -123,23 +123,24 @@ func (m *Manager) execute(ctx context.Context, id string, r *run) {
 	// The approval may have been taken back since the task started, and with it the
 	// repository's own token: the general one must not take its place.
 	cfg, err := m.Dir.Load()
-	if err == nil && !cfg.RepoApproved(t.Repo) {
+	if err == nil && t.Repo != "" && !cfg.RepoApproved(t.Repo) {
 		err = fmt.Errorf("repo %s is no longer approved on the Mac: run factory runner repo add %s on it, then send the task a message to retry", t.Repo, t.Repo)
 	}
 	if err != nil {
 		fail(protocol.FailRepoNotApproved, err)
 		return
 	}
-	if github == "" {
+	network := sandbox.ChatNetwork()
+	if t.Repo == "" {
+		github = "" // whatever a command brought: it is of no use, and can only leak
+	} else if network, err = sandbox.NetworkFor(t.Profile); err != nil {
+		fail(protocol.FailMachine, err)
+		return
+	} else if github == "" {
 		if github, err = TokenFor(m.Dir, t.Repo); err != nil {
 			fail(protocol.FailMachine, err)
 			return
 		}
-	}
-	network, err := sandbox.NetworkFor(t.Profile)
-	if err != nil {
-		fail(protocol.FailMachine, err)
-		return
 	}
 	notice(protocol.NoticeMachineStarting, "starting a microVM")
 	vm, err = m.Provider.Create(boot, sandbox.Spec{

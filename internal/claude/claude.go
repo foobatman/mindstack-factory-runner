@@ -62,7 +62,8 @@ var sessionRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 // inside it needs approval. Auto mode cannot be used: Claude Code forces the
 // default mode whenever it is told to scrub the token from subprocesses.
 // Every other permission request goes to a tool that refuses it.
-const allowedTools = "Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebFetch,TodoWrite,Task,Agent"
+// Anthropic does the searching, so WebSearch opens no site to the microVM.
+const allowedTools = "Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebFetch,WebSearch,TodoWrite,Task,Agent"
 
 // turnSettings installs the hook that pauses on a question and supplies the
 // owner's answer. It is passed on the command line because Claude Code 2.1.358
@@ -105,8 +106,19 @@ func Env(token string) map[string]string {
 	}
 }
 
-// FirstPrompt builds the opening message of a task.
+// noRepo is said here and not in the image's instructions, which are about work in a
+// repository.
+const noRepo = "There is no repository for this task, and GitHub cannot be reached. So clone, push and open nothing, and leave " +
+	"out what your instructions say about branches and pull requests. Use " + RepoDir + " for files that you need. The person " +
+	"who asked sees only what you write to them, so put the whole result in your answer. They may not be a developer: write " +
+	"for them. If you need facts that may have changed, search the web."
+
+// FirstPrompt builds the opening message of a task. One without a repository has an
+// empty repo and branch.
 func FirstPrompt(repo, branch, text string, context []protocol.Quote) string {
+	if repo == "" {
+		return noRepo + "\n\n" + Prompt(text, context)
+	}
 	return fmt.Sprintf("Repository: %s\nBranch: %s\n\n%s", repo, branch, Prompt(text, context))
 }
 
@@ -369,7 +381,7 @@ func (t *Turn) returned(b block) []Step {
 // detailField is the input that says what a call of each tool is about.
 var detailField = map[string]string{
 	"Bash": "command", "Read": "file_path", "Edit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path",
-	"Glob": "pattern", "Grep": "pattern", "WebFetch": "url", "Task": "description", "Agent": "description",
+	"Glob": "pattern", "Grep": "pattern", "WebFetch": "url", "WebSearch": "query", "Task": "description", "Agent": "description",
 }
 
 var (

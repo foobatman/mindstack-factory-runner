@@ -144,6 +144,7 @@ type tasks struct {
 	stopped bool
 	renewed []renewal
 	current []string // the enrollments StopOthers was told to keep
+	repos   []string
 }
 
 type renewal struct {
@@ -157,6 +158,11 @@ func (f *tasks) Renew(sent time.Time, length time.Duration) {
 	f.renewed = append(f.renewed, renewal{sent, time.Now(), length})
 }
 
+func (f *tasks) Repos() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.repos
+}
 func (f *tasks) Report(string) (int, int, []protocol.LiveTask) { return 4, 4, nil }
 func (f *tasks) HandleRemote(c *protocol.Command) error {
 	f.mu.Lock()

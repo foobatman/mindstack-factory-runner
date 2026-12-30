@@ -265,6 +265,23 @@ func TestTasksDoNotShare(t *testing.T) {
 	}
 }
 
+// A task without a repository reaches Claude and nothing else.
+func TestWithoutARepositoryGitHubIsBlocked(t *testing.T) {
+	ctx := context.Background()
+	vm, err := provider.Create(ctx, sandbox.Spec{Name: "mf-it-" + random(), Volume: newVolume(t), CPUs: config.TaskCPUs,
+		MemoryMiB: config.TaskMemoryMiB, Network: sandbox.ChatNetwork()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { vm.Stop(ctx) })
+	root(t, vm, claude.PrepareScript)
+	for _, c := range NoRepoChecks() {
+		if err := Run(ctx, vm, c); err != nil {
+			t.Errorf("%s: %v", c.Name, err)
+		}
+	}
+}
+
 // Releases before this one made larger task disks. Tasks that have one go on.
 func TestEarlierLargerDiskStillMounts(t *testing.T) {
 	volume := newVolume(t)

@@ -300,7 +300,7 @@ func (m *Manager) startLocked(c *protocol.Command, existing *Task, remote bool) 
 		return protocol.Refuse(protocol.AckTaskExists, "task %q already exists", c.TaskID)
 	case m.draining, remote && m.remoteDrain:
 		return protocol.Refuse(protocol.AckDraining, "runner is draining")
-	case !cfg.RepoApproved(c.Repo):
+	case c.Repo != "" && !cfg.RepoApproved(c.Repo):
 		return protocol.Refuse(protocol.AckRepoNotApproved, "repo %s is not approved on the Mac: run factory runner repo add %s on it, then start the task again", c.Repo, c.Repo)
 	}
 	if _, err := sandbox.NetworkFor(c.Profile); err != nil || c.Profile == "login" {

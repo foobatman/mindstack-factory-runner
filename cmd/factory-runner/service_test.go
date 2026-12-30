@@ -83,6 +83,9 @@ func TestLogIsCapped(t *testing.T) {
 
 // A note can quote the guest, so it stays on its row and sends no escapes.
 func TestTaskLineIsSafe(t *testing.T) {
+	if line := taskLine(runner.Task{ID: "t1", State: runner.Idle}); !strings.Contains(line, "no repository") {
+		t.Errorf("%q", line)
+	}
 	line := taskLine(runner.Task{ID: "t1", State: runner.Failed, Repo: "o/r", Note: "bad\x1b[2J\nt2  done\r\u009b31m"})
 	if strings.ContainsAny(line, "\x1b\n\r\u009b") {
 		t.Errorf("%q", line)

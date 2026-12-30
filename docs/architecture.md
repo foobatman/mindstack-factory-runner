@@ -122,6 +122,17 @@ decoded strictly, everything else leniently.
   does not. So the control plane decides which repositories tasks may use, within what
   the GitHub token can reach. The runner cannot tell who approved. A runner from
   before this command answers `refused_command`.
+- **A task without a repository.** `start` may leave out `repo`, and then also the
+  branch, network profile and token. It needs no approval, gets no GitHub token,
+  whatever is sent later, and reaches Anthropic only (`sandbox.ChatNetwork`). The
+  first prompt tells Claude so (`claude.FirstPrompt`), and not the image, so that no
+  image has to be built again for it. A runner from before this answers
+  `refused_command`.
+- **Repositories.** Each sync names the approved ones (`Repos`, at most 200), so that
+  the owner can choose one at the control plane. A change ends the held call.
+- **Web search.** Claude may use `WebSearch` in every task. Anthropic does the
+  searching, so the microVM reaches no new site, but the words that Claude searches
+  for leave the task.
 - A command from the control plane cannot touch a task started on this Mac, and
   such tasks are never reported to it. Its `drain` stops its own tasks from starting
   and no others.
@@ -278,6 +289,7 @@ away from the commands Claude runs. The scrub needs `bubblewrap` in the image.
 | Running tasks leave the Mac 8 GiB and 2 cores (one task may always run) | `config.MaxTasks` | `TestLimits`, `TestRunningTasksStayWithinTheMac` |
 | No task starts on a disk with less than 20 GiB free. A running one can still fill its 20 GiB (one made by an earlier release, 40 GiB) | `runner.scheduleLocked` | `TestLowDiskHoldsTasks` |
 | Deny-by-default network | `sandbox/network.go`, `msb.network` | `TestChecks` |
+| A task without a repository reaches no GitHub and has no token | `sandbox.ChatNetwork`, `runner.execute` | `TestWithoutARepositoryGitHubIsBlocked`, `TestATaskWithoutARepository` |
 | Only listed names can be looked up, so DNS carries nothing out | `msb.network` | `TestChecks` |
 | GitHub token added outside the guest | `msb.Create` | `TestChecks`, `verify -repo` |
 | Claude token hidden from commands | `claude.Env`, the scrub | `TestCommandsCannotSeeClaudeToken` |

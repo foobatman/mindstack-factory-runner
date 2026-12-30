@@ -17,6 +17,10 @@
 - A runner from before this change refuses such a task with `refused_command`; the person is told to update the Mac.
 - `SyncRequest.Repos`: at most 200, each `ValidRepo`; the control plane drops the rest.
 
+**Changed while building (30 December):** the database is at version 9 already, so this is
+version 10. The words for Claude are in the first prompt and not in `instructions.md`, so no
+Mac has to build its image again. The page is the Next.js UI (`mindstack-factory-ui`) now.
+
 ## Review Focus
 
 - A follow-up that names a project inside a task without one: Claude says it cannot reach it; nothing gets a token.

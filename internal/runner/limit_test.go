@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -89,11 +90,19 @@ type specs struct {
 	*fake
 	mu     sync.Mutex
 	tokens []string
+	all    []sandbox.Spec
+}
+
+func (s *specs) made() []sandbox.Spec {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.all)
 }
 
 func (s *specs) Create(ctx context.Context, spec sandbox.Spec) (sandbox.VM, error) {
 	s.mu.Lock()
 	s.tokens = append(s.tokens, spec.GitHubToken)
+	s.all = append(s.all, spec)
 	s.mu.Unlock()
 	return s.fake.Create(ctx, spec)
 }
