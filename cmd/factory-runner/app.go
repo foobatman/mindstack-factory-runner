@@ -1,5 +1,5 @@
-// What the Mac app runs. The app only shows what "app setup" says and passes on what
-// is typed, so that everything that matters is decided, and tested, here.
+// What the Mac app runs. The app only shows what "app setup" and "app login" say, and
+// passes on what is typed, so that everything that matters is decided, and tested, here.
 package main
 
 import (
@@ -21,8 +21,8 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/internal/uplink"
 )
 
-// appMessage is one line of JSON from "app setup". One of the fields before State
-// is set. packaging/app/App.swift reads these names.
+// appMessage is one line of JSON from "app setup" or "app login". One of the fields
+// before State is set. packaging/app/App.swift reads these names.
 type appMessage struct {
 	Step     string `json:"step,omitempty"`    // connect, image, signin, checks or background
 	Ask      string `json:"ask,omitempty"`     // command, confirm or code; answered with one line
@@ -35,13 +35,15 @@ type appMessage struct {
 
 // appState is what "app status" prints.
 type appState struct {
-	Version    string   `json:"version"`
-	NeedsSetup bool     `json:"needs_setup"`
-	Running    bool     `json:"running"`
-	Background bool     `json:"background"` // the background service is on
-	TurnOn     bool     `json:"turn_on"`    // the app is to turn the service on when it opens
-	Enrolled   bool     `json:"enrolled"`
-	Lines      []string `json:"lines"` // about the control plane, for people
+	Version    string `json:"version"`
+	NeedsSetup bool   `json:"needs_setup"`
+	Running    bool   `json:"running"`
+	Background bool   `json:"background"` // the background service is on
+	TurnOn     bool   `json:"turn_on"`    // the app is to turn the service on when it opens
+	Enrolled   bool   `json:"enrolled"`
+	// SignInRefused says that Claude no longer accepts the saved sign-in.
+	SignInRefused bool     `json:"signin_refused"`
+	Lines         []string `json:"lines"` // about the control plane, for people
 }
 
 // appParts are the steps of setup that need a real Mac.
@@ -159,9 +161,39 @@ func (c *conversation) step(name string, do func() error) error {
 }
 
 // appSetup does what is missing of the setup, like setup, but for the app. With
-// connect it also connects a Mac that could do without a control plane. It ends when
-// its input does, because then the window was closed.
+// connect it also connects a Mac that could do without a control plane.
 func appSetup(ctx context.Context, dir config.Dir, connect bool, parts appParts, in io.Reader, out io.Writer) error {
+	return converse(ctx, in, out, func(ctx context.Context, c *conversation) error {
+		return appSteps(ctx, dir, connect, parts, c)
+	})
+}
+
+// appSignIn signs in to Claude again, for when a sign-in has expired. The old one stays
+// until the new one is there. A runner that is on uses the new one from its next task.
+func appSignIn(ctx context.Context, dir config.Dir, parts appParts, in io.Reader, out io.Writer) error {
+	return converse(ctx, in, out, func(ctx context.Context, c *conversation) error {
+		during, err := waitForSetup(ctx, dir)
+		if err != nil {
+			return err
+		}
+		defer during.Close()
+		return c.step("signin", func() error { return newSignIn(ctx, dir, parts, c) })
+	})
+}
+
+// newSignIn has the person sign in, and saves that.
+func newSignIn(ctx context.Context, dir config.Dir, parts appParts, c *conversation) error {
+	token, err := parts.signIn(ctx, func(address string) { c.say(appMessage{Open: address}) },
+		func(ctx context.Context) (string, error) { return c.ask(ctx, appMessage{Ask: "code"}) })
+	if err != nil {
+		return err
+	}
+	return dir.SetSecret(runner.ClaudeToken, token)
+}
+
+// converse does something with the app at the other end, and says how it ended. It
+// stops when its input ends, because then the window was closed.
+func converse(ctx context.Context, in io.Reader, out io.Writer, do func(context.Context, *conversation) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	typed := make(chan string)
@@ -178,7 +210,7 @@ func appSetup(ctx context.Context, dir config.Dir, connect bool, parts appParts,
 		}
 	}()
 	c := &conversation{out: json.NewEncoder(out), typed: typed}
-	err := appSteps(ctx, dir, connect, parts, c)
+	err := do(ctx, c)
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
@@ -214,18 +246,27 @@ func appSteps(ctx context.Context, dir config.Dir, connect bool, parts appParts,
 	})
 }
 
-// appMachine does the steps that use microVMs, with the setup lock held.
-func appMachine(ctx context.Context, dir config.Dir, parts appParts, c *conversation, log io.Writer) error {
+// waitForSetup takes the setup lock, once another setup has ended.
+func waitForSetup(ctx context.Context, dir config.Dir) (io.Closer, error) {
 	during, err := lockSetup(dir)
 	for late := time.Now().Add(setupWait); err != nil; during, err = lockSetup(dir) {
 		if time.Now().After(late) {
-			return errors.New("another setup is running on this Mac, maybe in Terminal. Wait for it, then try again")
+			return nil, errors.New("another setup is running on this Mac, maybe in Terminal. Wait for it, then try again")
 		}
 		select {
 		case <-time.After(100 * time.Millisecond):
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
+	}
+	return during, nil
+}
+
+// appMachine does the steps that use microVMs, with the setup lock held.
+func appMachine(ctx context.Context, dir config.Dir, parts appParts, c *conversation, log io.Writer) error {
+	during, err := waitForSetup(ctx, dir)
+	if err != nil {
+		return err
 	}
 	defer during.Close()
 	if err := c.step("image", func() error {
@@ -241,12 +282,7 @@ func appMachine(ctx context.Context, dir config.Dir, parts appParts, c *conversa
 		if token != "" || err != nil {
 			return err
 		}
-		token, err = parts.signIn(ctx, func(address string) { c.say(appMessage{Open: address}) },
-			func(ctx context.Context) (string, error) { return c.ask(ctx, appMessage{Ask: "code"}) })
-		if err != nil {
-			return err
-		}
-		return dir.SetSecret(runner.ClaudeToken, token)
+		return newSignIn(ctx, dir, parts, c)
 	}); err != nil {
 		return err
 	}
@@ -317,6 +353,9 @@ func appStatus(ctx context.Context, dir config.Dir, exe string, hasImage func(co
 	s.Enrolled = id != nil
 	token, err := dir.Secret(runner.ClaudeToken)
 	if err != nil {
+		return s, err
+	}
+	if s.SignInRefused, err = runner.SignInRefused(dir); err != nil {
 		return s, err
 	}
 	if s.NeedsSetup, err = needsRepository(dir); err != nil {

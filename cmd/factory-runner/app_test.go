@@ -317,6 +317,19 @@ func TestAppStatus(t *testing.T) {
 	if s := status(); s.NeedsSetup {
 		t.Errorf("complete: %+v", s)
 	}
+	if s := status(); s.SignInRefused {
+		t.Errorf("nobody refused the sign-in: %+v", s)
+	}
+	past := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(dir.Path("secrets", runner.ClaudeToken), past, past); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir.Path("signin-refused"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(); !s.SignInRefused || s.NeedsSetup {
+		t.Errorf("Claude refused the sign-in: %+v", s)
+	}
 	image = false
 	if s := status(); !s.NeedsSetup || s.TurnOn {
 		t.Errorf("no image: %+v", s)
@@ -525,5 +538,67 @@ func TestAppUpdate(t *testing.T) {
 	}
 	if latest, err := latestRelease(ctx, releasesAt(t, "..%2Fx", "", "")); err == nil {
 		t.Errorf("accepted %q", latest)
+	}
+}
+
+func TestAppSignIn(t *testing.T) {
+	dir, _ := freshMac(t)
+	dir.SetSecret(runner.ClaudeToken, "the-old-sign-in")
+	var done []string
+	var out bytes.Buffer
+	if err := appSignIn(context.Background(), dir, standIns(&done), typedAt(t, "the-code\n"), &out); err != nil {
+		t.Fatalf("%v\n%s", err, &out)
+	}
+	if got := strings.Join(done, ","); got != "signin the-code" {
+		t.Errorf("did %s", got)
+	}
+	if token, _ := dir.Secret(runner.ClaudeToken); token != appToken {
+		t.Errorf("saved %q", token)
+	}
+	want := `{"step":"signin","state":"running"}
+{"open":"https://claude.ai/sign-in"}
+{"ask":"code"}
+{"step":"signin","state":"done"}
+{"finished":true}
+`
+	if out.String() != want {
+		t.Errorf("said %s", &out)
+	}
+}
+
+func TestAppSignInKeepsTheOldOneUntilItWorked(t *testing.T) {
+	dir, _ := freshMac(t)
+	dir.SetSecret(runner.ClaudeToken, "the-old-sign-in")
+	var done []string
+	parts := standIns(&done)
+	parts.signIn = func(context.Context, func(string), func(context.Context) (string, error)) (string, error) {
+		return "", errors.New("Claude did not accept that code")
+	}
+	var out bytes.Buffer
+	if err := appSignIn(context.Background(), dir, parts, blocked(t), &out); err == nil {
+		t.Error("no error")
+	}
+	has(t, out.String(), `"problem":"Claude did not accept that code"`)
+	// Closing the window.
+	if err := appSignIn(context.Background(), dir, standIns(&done), strings.NewReader(""), io.Discard); !errors.Is(err, context.Canceled) {
+		t.Errorf("closed: %v", err)
+	}
+	if token, _ := dir.Secret(runner.ClaudeToken); token != "the-old-sign-in" {
+		t.Errorf("saved %q", token)
+	}
+}
+
+func TestAppSignInStaysOutOfASetup(t *testing.T) {
+	defer func(d time.Duration) { setupWait = d }(setupWait)
+	setupWait = 10 * time.Millisecond
+	dir, _ := freshMac(t)
+	other, err := lockSetup(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	var done []string
+	if err := appSignIn(context.Background(), dir, standIns(&done), blocked(t), io.Discard); err == nil || len(done) != 0 {
+		t.Errorf("%v, did %q", err, done)
 	}
 }

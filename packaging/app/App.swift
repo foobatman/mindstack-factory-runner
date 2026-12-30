@@ -5,7 +5,7 @@ import Combine
 import ServiceManagement
 import SwiftUI
 
-/// One line from "factory-runner app setup".
+/// One line from "factory-runner app setup" or "app login".
 struct Message: Decodable {
     var step, state, ask, text, open, problem: String?
     var finished: Bool?
@@ -14,7 +14,7 @@ struct Message: Decodable {
 /// What "factory-runner app status" prints.
 struct Status: Decodable {
     var version: String
-    var needs_setup, running, background, turn_on, enrolled: Bool
+    var needs_setup, running, background, turn_on, enrolled, signin_refused: Bool
     var lines: [String]
 }
 
@@ -36,6 +36,8 @@ let steps = [
 @MainActor
 final class Model: ObservableObject {
     enum Page { case loading, setup, status }
+    /// What the setup page is for.
+    enum Job { case setup, connect, signIn }
 
     @Published var page = Page.loading
     @Published var status: Status?
@@ -44,6 +46,8 @@ final class Model: ObservableObject {
     @Published var address: URL?
     @Published var problem: String?
     @Published var failure: String? // of a button; the next status must not hide it
+    @Published var notice: String? // that signing in again worked
+    @Published var job = Job.setup
     @Published var settingUp = false
     @Published var busy = false
     @Published var doing: String? // while the runner starts or stops
@@ -130,6 +134,7 @@ final class Model: ObservableObject {
     }
 
     func background(on: Bool) async {
+        notice = nil
         (busy, failure, doing) = (true, nil, on ? "Starting the runner…" : "Stopping the runner…")
         // Stopping takes up to 90 seconds, for the microVMs to shut down.
         let worked = await (on ? run("background", "on") : run("app", "stop")) != nil
@@ -168,9 +173,16 @@ final class Model: ObservableObject {
         return false
     }
 
-    func setUp(connect: Bool = false) {
+    func setUp(_ job: Job = .setup) {
+        guard !settingUp else { return }
+        (self.job, notice) = (job, nil)
         (page, states, ask, address, problem, failure, output) = (.setup, [:], nil, nil, nil, nil, Data())
-        let p = program(["app", "setup"] + (connect ? ["-connect"] : [])), inPipe = Pipe(), outPipe = Pipe()
+        let arguments = switch job {
+        case .setup: ["app", "setup"]
+        case .connect: ["app", "setup", "-connect"]
+        case .signIn: ["app", "login"]
+        }
+        let p = program(arguments), inPipe = Pipe(), outPipe = Pipe()
         p.standardInput = inPipe
         p.standardOutput = outPipe
         (setup, input) = (p, inPipe.fileHandleForWriting)
@@ -192,7 +204,7 @@ final class Model: ObservableObject {
         }
     }
 
-    /// Leaves "Connect…".
+    /// Leaves connecting or signing in again. The runner goes on as before.
     func back() {
         finishSetup()
         (page, problem) = (.status, nil)
@@ -216,13 +228,16 @@ final class Model: ObservableObject {
             address = url
             NSWorkspace.shared.open(url)
         }
-        if m.finished == true { page = .status }
+        if m.finished == true {
+            page = .status
+            if job == .signIn { notice = "You are signed in to Claude again. Tasks that failed go on when you send them a message." }
+        }
     }
 
     private func ended(_ p: Process) {
         guard p === setup else { return }
         finishSetup()
-        if page == .setup && problem == nil { problem = "Setup stopped before it was finished." }
+        if page == .setup && problem == nil { problem = job == .signIn ? "Signing in stopped before it was finished." : "Setup stopped before it was finished." }
         Task { if page == .status { await refresh() } }
     }
 
@@ -265,8 +280,8 @@ struct SetupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Header(title: "Set up the factory runner")
-            ForEach(steps, id: \.0) { name, title in
+            Header(title: model.job == .signIn ? "Sign in to Claude again" : "Set up the factory runner")
+            ForEach(steps.filter { model.job != .signIn || $0.0 == "signin" }, id: \.0) { name, title in
                 HStack(spacing: 10) {
                     icon(model.states[name]).frame(width: 18, height: 18)
                     Text(title).foregroundStyle(model.states[name] == nil ? .secondary : .primary)
@@ -276,10 +291,11 @@ struct SetupView: View {
             if let problem = model.problem {
                 Text(problem).foregroundStyle(.red).textSelection(.enabled)
                 if !model.settingUp {
-                    Button("Try again") { model.setUp() }.keyboardShortcut(.defaultAction)
+                    Button("Try again") { model.setUp(model.job) }.keyboardShortcut(.defaultAction)
                 }
             }
             question
+            if model.job != .setup { Button("Back") { model.back() } }
             Spacer(minLength: 0)
         }
     }
@@ -298,7 +314,6 @@ struct SetupView: View {
         case "command":
             Text("Paste the command that you got to connect this Mac. It starts with \"curl\" and works for 10 minutes.")
             entry("curl … XXXX-XXXX-XXXX-XXXX", lines: 4)
-            if model.status?.needs_setup == false { Button("Back") { model.back() } }
         case "confirm":
             Text(model.ask?.text ?? "").textSelection(.enabled)
             HStack {
@@ -353,12 +368,18 @@ struct StatusView: View {
                 if s.running { // otherwise they are advice for the terminal
                     ForEach(s.lines, id: \.self) { Text($0).textSelection(.enabled) }
                 }
+                if s.signin_refused {
+                    Label("Claude no longer accepts this Mac's sign-in. Tasks fail until you sign in again.", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                    Button("Sign in to Claude…") { model.setUp(.signIn) }.keyboardShortcut(.defaultAction).disabled(model.busy)
+                }
                 if !s.enrolled {
                     Text("This Mac is not connected to a team.")
-                    Button("Connect…") { model.setUp(connect: true) }
+                    Button("Connect…") { model.setUp(.connect) }.disabled(model.busy)
                 }
             }
             if let problem = model.problem { Text(problem).foregroundStyle(.red).textSelection(.enabled) }
+            if let notice = model.notice { Text(notice).foregroundStyle(.green) }
             if let failure = model.failure { Text(failure).foregroundStyle(.red) }
             Spacer(minLength: 0)
             Text("For everything else, open Terminal and run: factory runner help").foregroundStyle(.secondary).textSelection(.enabled)
@@ -369,6 +390,10 @@ struct StatusView: View {
                     Button { Task { await model.background(on: !s.on) } } label: { Label(s.action, systemImage: s.symbol) }
                         .disabled(model.busy)
                     if model.busy { ProgressView().controlSize(.small) }
+                    if !s.signin_refused { // otherwise there is a button above
+                        Button("Sign in again…") { model.setUp(.signIn) }.disabled(model.busy)
+                            .help("Sign in to Claude again, for example with another account")
+                    }
                     Spacer()
                     if let u = model.update, u.newer {
                         Button("Update to \(u.newest)…") { Task { _ = await model.upgrade() } }.disabled(model.busy)
@@ -493,13 +518,20 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         menu.removeAllItems()
         func add(_ title: String, _ action: Selector?, symbol: String? = nil) {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
-            (entry.target, entry.isEnabled) = (self, action != nil && !(model.busy && action != #selector(showWindow)))
+            (entry.target, entry.isEnabled) = (self, action != nil && !((model.busy || model.settingUp) && action != #selector(showWindow)))
             entry.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
             menu.addItem(entry)
         }
         let s = model.status
         add(model.doing ?? (s?.needs_setup == true ? "Setup is not finished" : s?.title ?? "Looking…"), nil)
         if let s, !s.needs_setup || s.on { add(s.action, #selector(startOrStop), symbol: s.symbol) }
+        if let s, !s.needs_setup {
+            if s.signin_refused {
+                add("Claude Sign-In Refused: Sign In Again…", #selector(signIn), symbol: "exclamationmark.triangle.fill")
+            } else {
+                add("Sign In to Claude Again…", #selector(signIn))
+            }
+        }
         menu.addItem(.separator())
         if let u = model.update, u.newer {
             add("Update to \(u.newest)…", #selector(upgrade))
@@ -517,6 +549,11 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
             await model.background(on: !s.on)
             if model.failure != nil { showWindow() }
         }
+    }
+
+    @objc private func signIn() {
+        showWindow()
+        model.setUp(.signIn)
     }
 
     @objc private func upgrade() {

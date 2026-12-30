@@ -400,3 +400,54 @@ func TestShutdownRequeues(t *testing.T) {
 		t.Errorf("after restart: state %s, %d pending, %d attempts", task.State, len(task.Pending), task.Attempts)
 	}
 }
+
+// The app shows this, so that people learn why every task fails.
+func TestRefusedSignInIsRemembered(t *testing.T) {
+	refuse, during := true, func() {}
+	f := &fake{claude: func(_ *fake, e sandbox.ExecSpec) (int, error) {
+		during()
+		if refuse {
+			result(e.Stdout, `"is_error":true,"result":"Not logged in · Please run /login"`)
+			return 1, nil
+		}
+		result(e.Stdout, `"result":"ok"`)
+		return 0, nil
+	}}
+	m := setup(t, f, time.Second)
+	refused := func(want bool, when string) {
+		t.Helper()
+		if got, err := SignInRefused(m.Dir); got != want || err != nil {
+			t.Errorf("%s: %v %v", when, got, err)
+		}
+	}
+	// Files that are written right after each other can have the same time.
+	savedEarlier := func() {
+		past := time.Now().Add(-time.Minute)
+		if err := os.Chtimes(m.Dir.Path("secrets", ClaudeToken), past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused(false, "at first")
+	savedEarlier()
+	m.Handle(start("t1"))
+	if task := wait(t, m, "t1", Failed); !strings.Contains(task.Note, "Factory Runner app") {
+		t.Errorf("says %q", task.Note)
+	}
+	refused(true, "after a refusal")
+	m.Dir.SetSecret(ClaudeToken, "a-new-sign-in")
+	refused(false, "with a new sign-in")
+
+	during = func() { m.Dir.SetSecret(ClaudeToken, "a-newer-sign-in") }
+	m.Handle(start("t2"))
+	wait(t, m, "t2", Failed)
+	refused(false, "when an old sign-in is refused late")
+
+	during = savedEarlier
+	m.Handle(start("t3"))
+	wait(t, m, "t3", Failed)
+	refused(true, "after another refusal")
+	refuse = false
+	m.Handle(start("t4"))
+	wait(t, m, "t4", Idle)
+	refused(false, "once it was accepted after all")
+}

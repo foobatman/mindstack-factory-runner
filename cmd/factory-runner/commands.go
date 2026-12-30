@@ -71,6 +71,10 @@ var commands = []command{
 				return appSetup(ctx, dir, *connect, realParts(dir), c.in, c.out)
 			}
 		}},
+	{name: "app login", about: "Signs in to Claude again for the Mac app, in lines of JSON. In a terminal, use login.",
+		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+			return appSignIn(ctx, dir, realParts(dir), c.in, c.out)
+		})},
 	{name: "app status", about: "Status for the Mac app, in JSON. In a terminal, use status.",
 		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error {
 			exe, err := os.Executable()
