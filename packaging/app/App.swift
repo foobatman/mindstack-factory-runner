@@ -15,6 +15,7 @@ struct Message: Decodable {
 struct Status: Decodable {
     var version: String
     var needs_setup, running, background, turn_on, enrolled, signin_refused: Bool
+    var control_plane, person, runner_id, approval_code: String?
     var lines: [String]
 }
 
@@ -282,7 +283,9 @@ final class Model: ObservableObject {
 }
 
 extension Status {
-    var title: String { running ? "The runner is on" : background ? "The runner is starting" : "The runner is off" }
+    /// The code to authorise this runner with, while it waits for that.
+    var code: String? { running ? approval_code : nil }
+    var title: String { code != nil ? "Waiting for authorisation" : running ? "The runner is on" : background ? "The runner is starting" : "The runner is off" }
     var on: Bool { running || background }
     /// What the button does, and its icon.
     var action: String { on ? "Stop" : "Start" }
@@ -373,6 +376,7 @@ struct SetupView: View {
 
 struct StatusView: View {
     @ObservedObject var model: Model
+    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -380,8 +384,8 @@ struct StatusView: View {
                 HStack {
                     Header(title: model.doing ?? s.title)
                     if model.doing == nil {
-                        Image(systemName: s.running ? "checkmark.circle.fill" : "pause.circle.fill")
-                            .foregroundStyle(s.running ? .green : .orange).font(.title2)
+                        Image(systemName: s.code != nil ? "hourglass.circle.fill" : s.running ? "checkmark.circle.fill" : "pause.circle.fill")
+                            .foregroundStyle(s.running && s.code == nil ? .green : .orange).font(.title2)
                     }
                 }
                 if model.doing != nil {
@@ -392,7 +396,8 @@ struct StatusView: View {
                     Text("It stays off, also after you log in again, until you start it.").foregroundStyle(.secondary)
                 }
                 if s.running { // otherwise they are advice for the terminal
-                    ForEach(s.lines, id: \.self) { Text($0).textSelection(.enabled) }
+                    if let code = s.code { authorise(code) }
+                    connection(s)
                 }
                 if s.signin_refused {
                     Label("Claude no longer accepts this Mac's sign-in. Tasks fail until you sign in again.", systemImage: "exclamationmark.triangle.fill")
@@ -408,7 +413,7 @@ struct StatusView: View {
             if let notice = model.notice { Text(notice).foregroundStyle(.green) }
             if let failure = model.failure { Text(failure).foregroundStyle(.red) }
             Spacer(minLength: 0)
-            Text("For everything else, open Terminal and run: factory runner help").foregroundStyle(.secondary).textSelection(.enabled)
+            Text("For everything else, open Terminal and run `factory runner help`").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
             Toggle("Show in the menu bar", isOn: Binding(get: { model.pinned }, set: { model.pin($0) }))
             Divider()
             HStack {
@@ -428,6 +433,52 @@ struct StatusView: View {
                         Button("Check for updates") { Task { await model.checkForUpdates() } }.disabled(model.busy)
                     }
                 }
+            }
+        }
+    }
+}
+
+extension StatusView {
+    /// The code in a box of its own, since it is what the person has to act on.
+    private func authorise(_ code: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Type your authorisation code in the Mindstack factory Connect page, to authorise this runner in the control plane.")
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text(code).font(.system(.title, design: .monospaced).weight(.semibold)).textSelection(.enabled)
+                    .accessibilityLabel("Authorisation code \(code)")
+                Spacer()
+                Button {
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(code, forType: .string)
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        copied = false
+                    }
+                } label: { Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") }
+            }
+        }
+        .padding(14)
+        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor.opacity(0.4)))
+    }
+
+    /// Which control plane this is, and how the link to it is doing.
+    private func connection(_ s: Status) -> some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 8) {
+            detail("Control plane", s.control_plane)
+            detail("Person", s.person)
+            detail("Runner", s.runner_id)
+            detail("Connection", s.lines.isEmpty ? nil : s.lines.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: "\n"))
+        }
+    }
+
+    @ViewBuilder private func detail(_ name: String, _ value: String?) -> some View {
+        if let value {
+            GridRow {
+                Text(name).foregroundStyle(.secondary)
+                Text(value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }

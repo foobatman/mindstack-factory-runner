@@ -27,6 +27,9 @@ output, so it opens no port, and it decides nothing itself (`cmd/factory-runner/
   (`claude.SignIn`). The address it prints comes from the guest, so the runner passes on only
   https addresses on claude.ai and claude.com. The token goes from the output to the secrets
   folder; it is in no message to the app, no log and no error.
+- While this Mac waits for approval, the app shows its key's fingerprint as the authorisation code,
+  for its owner to type on the control plane's web page. `factory runner status` still says to read
+  it to the operator, who may approve in a terminal.
 - `app login` signs in again, with the same microVM and checks, and changes nothing else. The old
   sign-in stays until there is a new one, which a runner that is on uses from its next task.
 - When Claude refuses the sign-in during a task, the runner writes the empty file `signin-refused`

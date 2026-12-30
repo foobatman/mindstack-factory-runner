@@ -41,9 +41,14 @@ type appState struct {
 	Background bool   `json:"background"` // the background service is on
 	TurnOn     bool   `json:"turn_on"`    // the app is to turn the service on when it opens
 	Enrolled   bool   `json:"enrolled"`
+	// These four are about the enrollment, and empty without one.
+	ControlPlane string `json:"control_plane,omitempty"`
+	Person       string `json:"person,omitempty"`
+	RunnerID     string `json:"runner_id,omitempty"`
+	ApprovalCode string `json:"approval_code,omitempty"` // to type on the web page, while this Mac waits for that
 	// SignInRefused says that Claude no longer accepts the saved sign-in.
 	SignInRefused bool     `json:"signin_refused"`
-	Lines         []string `json:"lines"` // about the control plane, for people
+	Lines         []string `json:"lines"` // how the link to the control plane is doing, for people
 }
 
 // appParts are the steps of setup that need a real Mac.
@@ -350,7 +355,10 @@ func appStatus(ctx context.Context, dir config.Dir, exe string, hasImage func(co
 	if err != nil {
 		return s, err
 	}
-	s.Enrolled = id != nil
+	if s.Enrolled = id != nil; s.Enrolled {
+		s.ControlPlane, s.Person, s.RunnerID = id.URL, plain(id.Owner), plain(id.RunnerID)
+		s.ApprovalCode = uplink.AwaitingApproval(dir, id)
+	}
 	token, err := dir.Secret(runner.ClaudeToken)
 	if err != nil {
 		return s, err
@@ -378,12 +386,12 @@ func appStatus(ctx context.Context, dir config.Dir, exe string, hasImage func(co
 	} else if _, err := os.Stat(dir.Path("stopped")); errors.Is(err, os.ErrNotExist) {
 		s.TurnOn = !s.NeedsSetup // it is on unless the person stopped it
 	}
-	link, err := connection(dir, s.Running, time.Now())
+	state, err := runnerState(dir, id, s.Running)
 	if err != nil {
 		return s, err
 	}
-	for line := range strings.Lines(link) {
-		s.Lines = append(s.Lines, strings.TrimSpace(strings.TrimPrefix(line, "control plane: ")))
+	for _, line := range uplink.DescribeLink(dir, id, state, time.Now()) {
+		s.Lines = append(s.Lines, plain(line))
 	}
 	return s, nil
 }

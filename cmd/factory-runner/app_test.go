@@ -23,6 +23,7 @@ import (
 
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
 	"github.com/foobatman/mindstack-factory-runner/internal/runner"
+	"github.com/foobatman/mindstack-factory-runner/internal/uplink"
 )
 
 const (
@@ -348,7 +349,7 @@ func TestAppStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	connect(t, dir, cp)
-	if s := status(); !s.Enrolled || len(s.Lines) == 0 || !strings.Contains(s.Lines[0], cp.url) {
+	if s := status(); !s.Enrolled || s.ControlPlane != cp.url || s.Person == "" || s.RunnerID == "" || s.ApprovalCode != "" || len(s.Lines) != 1 {
 		t.Errorf("enrolled: %+v", s)
 	}
 
@@ -370,6 +371,27 @@ func TestAppStatus(t *testing.T) {
 	started(version)
 	if s := status(); s.TurnOn {
 		t.Errorf("up to date: %+v", s)
+	}
+}
+
+func TestAppStatusHasTheCodeThatApproves(t *testing.T) {
+	dir, cp := freshMac(t)
+	t.Setenv("HOME", t.TempDir())
+	cp.waits = true
+	connect(t, dir, cp)
+	fingerprint, err := uplink.Fingerprint(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := appStatus(context.Background(), dir, "/the/app/factory-runner", func(context.Context) (bool, error) { return true, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.ApprovalCode != fingerprint {
+		t.Errorf("the code is %q, want %q", s.ApprovalCode, fingerprint)
+	}
+	if text := strings.Join(s.Lines, "\n"); strings.Contains(text, fingerprint) || strings.Contains(text, "in person") {
+		t.Errorf("the app has its own words for it: %s", text)
 	}
 }
 
