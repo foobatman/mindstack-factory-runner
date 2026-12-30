@@ -118,7 +118,7 @@ final class Model: ObservableObject {
 
     /// Ends a setup that is going on: its program ends when its input does.
     func windowClosed() {
-        visible = false
+        (visible, notice) = (false, nil)
         guard settingUp else { return }
         finishSetup()
         page = .loading
@@ -126,6 +126,7 @@ final class Model: ObservableObject {
 
     func refresh() async {
         if let data = await run("app", "status"), let s = try? JSONDecoder().decode(Status.self, from: data) {
+            if s.signin_refused && status?.signin_refused == false { notice = nil } // it may say the opposite
             status = s
             problem = nil
         } else {
@@ -251,7 +252,10 @@ final class Model: ObservableObject {
         }
         if m.finished == true {
             page = .status
-            if job == .signIn { notice = "You are signed in to Claude again. Tasks that failed go on when you send them a message." }
+            if job == .signIn {
+                status?.signin_refused = false // the next refresh is a moment away
+                notice = "You are signed in to Claude again. Tasks that failed go on when you send them a message."
+            }
         }
     }
 
@@ -412,7 +416,7 @@ struct StatusView: View {
                         .disabled(model.busy)
                     if model.busy { ProgressView().controlSize(.small) }
                     if !s.signin_refused { // otherwise there is a button above
-                        Button("Sign in again…") { model.setUp(.signIn) }.disabled(model.busy)
+                        Button("Sign in to Claude…") { model.setUp(.signIn) }.disabled(model.busy)
                             .help("Sign in to Claude again, for example with another account")
                     }
                     Spacer()
