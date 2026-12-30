@@ -39,7 +39,7 @@ type appState struct {
 	NeedsSetup bool     `json:"needs_setup"`
 	Running    bool     `json:"running"`
 	Background bool     `json:"background"` // the background service is on
-	Restart    bool     `json:"restart"`    // the app's service runs an older version than the app
+	TurnOn     bool     `json:"turn_on"`    // the app is to turn the service on when it opens
 	Enrolled   bool     `json:"enrolled"`
 	Lines      []string `json:"lines"` // about the control plane, for people
 }
@@ -333,7 +333,12 @@ func appStatus(ctx context.Context, dir config.Dir, exe string, hasImage func(co
 	if err != nil {
 		return s, err
 	}
-	s.Background, s.Restart = exists, ours && s.Running && runnerVersion(dir) != version
+	s.Background = exists
+	if exists {
+		s.TurnOn = ours && s.Running && runnerVersion(dir) != version // an update was installed
+	} else if _, err := os.Stat(dir.Path("stopped")); errors.Is(err, os.ErrNotExist) {
+		s.TurnOn = !s.NeedsSetup // it is on unless the person stopped it
+	}
 	link, err := connection(dir, s.Running, time.Now())
 	if err != nil {
 		return s, err

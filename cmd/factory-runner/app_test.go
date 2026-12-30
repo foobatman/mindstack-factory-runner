@@ -8,12 +8,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -314,10 +318,22 @@ func TestAppStatus(t *testing.T) {
 		t.Errorf("complete: %+v", s)
 	}
 	image = false
-	if s := status(); !s.NeedsSetup {
+	if s := status(); !s.NeedsSetup || s.TurnOn {
 		t.Errorf("no image: %+v", s)
 	}
 	image = true
+	if s := status(); !s.TurnOn {
+		t.Errorf("the runner is on by default: %+v", s)
+	}
+	if err := setStopped(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(); s.TurnOn {
+		t.Errorf("it stays off after a stop: %+v", s)
+	}
+	if err := setStopped(dir, false); err != nil {
+		t.Fatal(err)
+	}
 	connect(t, dir, cp)
 	if s := status(); !s.Enrolled || len(s.Lines) == 0 || !strings.Contains(s.Lines[0], cp.url) {
 		t.Errorf("enrolled: %+v", s)
@@ -331,16 +347,60 @@ func TestAppStatus(t *testing.T) {
 	started := func(v string) { os.WriteFile(dir.Path("logs", "runner.version"), []byte(v+"\n"), 0o600) }
 	started("v0.0.1")
 	useService("/another/factory-runner")
-	if s := status(); !s.Running || !s.Background || s.Restart {
+	if s := status(); !s.Running || !s.Background || s.TurnOn {
 		t.Errorf("the terminal's service is left alone: %+v", s)
 	}
 	useService("/the/app/factory-runner")
-	if s := status(); !s.Restart {
+	if s := status(); !s.TurnOn {
 		t.Errorf("an update was installed: %+v", s)
 	}
 	started(version)
-	if s := status(); s.Restart {
+	if s := status(); s.TurnOn {
 		t.Errorf("up to date: %+v", s)
+	}
+}
+
+// A runner that somebody started in Terminal, in a process of its own.
+func TestStopRunner(t *testing.T) {
+	if os.Getenv("TEST_HOLDS_THE_LOCK") != "" {
+		dir, _ := config.Open()
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+		defer stop()
+		lock, err := lockRunner(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		fmt.Println("ready")
+		<-ctx.Done()
+		time.Sleep(200 * time.Millisecond) // microVMs shut down
+		return
+	}
+	dir, _ := freshMac(t)
+	other := exec.Command(os.Args[0], "-test.run=^TestStopRunner$")
+	other.Env = append(os.Environ(), "TEST_HOLDS_THE_LOCK=1", "FACTORY_HOME="+dir.Path())
+	if _, err := exec.LookPath("lsof"); err != nil {
+		t.Skip("no lsof, which every Mac has")
+	}
+	out, err := other.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer other.Process.Kill()
+	if line, err := bufio.NewReader(out).ReadString('\n'); line != "ready\n" {
+		t.Fatal(line, err)
+	}
+	if err := stopRunner(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if runnerRunning(dir) {
+		t.Error("still running")
+	}
+	if err := stopRunner(t.Context(), dir); err != nil {
+		t.Errorf("nothing to stop: %v", err)
 	}
 }
 

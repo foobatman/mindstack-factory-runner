@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/foobatman/mindstack-factory-runner/internal/config"
@@ -150,6 +151,9 @@ func backgroundOn(ctx context.Context, dir config.Dir, out io.Writer) error {
 	if err := launchctl(ctx, "bootstrap", domain(), path); err != nil {
 		return err
 	}
+	if err := setStopped(dir, false); err != nil {
+		return err
+	}
 	fmt.Fprintln(out, "The runner runs in the background, from login. factory runner background off stops it.")
 	return nil
 }
@@ -162,7 +166,64 @@ func onlyMac() error {
 	return errors.New("this works only on a Mac. On Linux, have your system run: factory runner start -wait")
 }
 
-func backgroundOff(ctx context.Context, out io.Writer) error {
+// setStopped remembers that the person turned the background runner off, so that the
+// Mac app does not turn it on again by itself.
+func setStopped(dir config.Dir, stopped bool) error {
+	if stopped {
+		return os.WriteFile(dir.Path("stopped"), nil, 0o600)
+	}
+	if err := os.Remove(dir.Path("stopped")); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// stopRunner ends a runner that somebody started in Terminal, and waits for it to
+// shut its microVMs down. The background service must be off, or it takes over.
+func stopRunner(ctx context.Context, dir config.Dir) error {
+	if !runnerRunning(dir) {
+		return nil
+	}
+	pids, err := lockHolders(ctx, dir.Path("logs", "runner.lock"))
+	if err != nil {
+		return err
+	}
+	for _, pid := range pids {
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return err
+		}
+	}
+	for deadline := time.Now().Add((stopSeconds + 10) * time.Second); runnerRunning(dir); {
+		if time.Now().After(deadline) {
+			return errors.New("the runner did not stop")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	return nil
+}
+
+// lockHolders finds this user's runners that have the lock file open. lsof finds those
+// of earlier versions too, which a process id written to a file would not. Another
+// short command may be looking at the lock just then: ending that does no harm.
+func lockHolders(ctx context.Context, path string) ([]int, error) {
+	out, err := exec.CommandContext(ctx, "lsof", "-t", "-a", "-c", "factory-runner", "-u", strconv.Itoa(os.Getuid()), path).Output()
+	var pids []int
+	for _, s := range strings.Fields(string(out)) {
+		if pid, err := strconv.Atoi(s); err == nil && pid > 1 && pid != os.Getpid() {
+			pids = append(pids, pid)
+		}
+	}
+	if len(pids) == 0 {
+		return nil, errors.Join(errors.New("the running runner was not found"), err)
+	}
+	return pids, nil
+}
+
+func backgroundOff(ctx context.Context, dir config.Dir, out io.Writer) error {
 	if err := onlyMac(); err != nil {
 		return err
 	}
@@ -174,6 +235,9 @@ func backgroundOff(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := setStopped(dir, true); err != nil {
 		return err
 	}
 	fmt.Fprintln(out, "The background runner is off. Start one with: factory runner background on, or factory runner start")

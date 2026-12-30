@@ -42,6 +42,10 @@ window, and turns the background runner on. [How](architecture.md#the-mac-app)
 
 - **It does not replace the terminal programs,** and both can be on one Mac. They share the
   sign-in, the tasks and the one background runner, which belongs to whichever turned it on last.
+- **Always on:** opening the app turns the background runner on. "Stop" ends whichever runner is
+  on, also one that is open in Terminal, and puts its tasks back in the queue. It then stays off,
+  also after a login or an update, until "Start". `factory runner background off` does the same
+  for the background runner alone.
 - **In the terminal** `factory runner` works too: the installer puts links to the app's program in
   `/usr/local/bin`, unless something else has those names there.
 - **Menu bar:** with "Show in the menu bar" the app stays there, also after the next login, to start,

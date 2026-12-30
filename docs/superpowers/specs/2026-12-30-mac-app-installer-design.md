@@ -38,7 +38,10 @@ Terminal.
   (`packaging/app/icon.svg`). A file icon on the `.pkg` itself does not survive a download.
 - **"Show in the menu bar"** is a choice in the window, off at first. With it the app stays open
   without its window and opens at login, as an item with: start or stop, update, open the window,
-  remove. A runner that was started in Terminal cannot be stopped there, so it offers "Keep it on".
+  remove.
+- **Always on (third request).** Opening the app turns the background runner on, unless the person
+  stopped it. "Stop" ends whichever runner is on, also one from Terminal, and it then stays off
+  until "Start".
 - **Update** fetches the newest installer, checks it against the release's checksums and opens it.
 - **Everything else is for the terminal.** So the installer also makes `factory` work there, with
   links in `/usr/local/bin`, unless something else has those names.

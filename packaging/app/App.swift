@@ -14,7 +14,7 @@ struct Message: Decodable {
 /// What "factory-runner app status" prints.
 struct Status: Decodable {
     var version: String
-    var needs_setup, running, background, restart, enrolled: Bool
+    var needs_setup, running, background, turn_on, enrolled: Bool
     var lines: [String]
 }
 
@@ -46,6 +46,7 @@ final class Model: ObservableObject {
     @Published var failure: String? // of a button; the next status must not hide it
     @Published var settingUp = false
     @Published var busy = false
+    @Published var doing: String? // while the runner starts or stops
 
     @Published var update: Update?
     @Published var pinned = UserDefaults.standard.bool(forKey: "menuBar")
@@ -80,7 +81,7 @@ final class Model: ObservableObject {
 
     func start() async {
         await refresh()
-        if status?.restart == true { await background(on: true) } // an update was installed
+        if status?.turn_on == true { await background(on: true) } // on by default, or an update was installed
         proceed()
         var checked = Date.distantPast, seen = Date()
         while !Task.isCancelled {
@@ -129,11 +130,16 @@ final class Model: ObservableObject {
     }
 
     func background(on: Bool) async {
-        (busy, failure) = (true, nil)
-        let worked = await run("background", on ? "on" : "off") != nil
+        (busy, failure, doing) = (true, nil, on ? "Starting the runner…" : "Stopping the runner…")
+        // Stopping takes up to 90 seconds, for the microVMs to shut down.
+        let worked = await (on ? run("background", "on") : run("app", "stop")) != nil
         await refresh()
-        if !worked { failure = "The runner could not be turned \(on ? "on" : "off"). Try again." }
-        busy = false
+        for _ in 0..<10 where on && worked && status?.running == false {
+            try? await Task.sleep(for: .seconds(1))
+            await refresh()
+        }
+        if !worked { failure = "The runner could not be \(on ? "started" : "stopped"). Try again." }
+        (busy, doing) = (false, nil)
     }
 
     /// Shows the app in the menu bar, also after the next login, or stops that.
@@ -236,8 +242,10 @@ final class Model: ObservableObject {
 
 extension Status {
     var title: String { running ? "The runner is on" : background ? "The runner is starting" : "The runner is off" }
-    /// What the button does. A runner from Terminal cannot be stopped from here.
-    var action: String { background ? "Stop" : running ? "Keep it on" : "Start" }
+    var on: Bool { running || background }
+    /// What the button does, and its icon.
+    var action: String { on ? "Stop" : "Start" }
+    var symbol: String { on ? "stop.fill" : "play.fill" }
 }
 
 struct Header: View {
@@ -329,14 +337,14 @@ struct StatusView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let s = model.status {
                 HStack {
-                    Header(title: s.title)
+                    Header(title: model.doing ?? s.title)
                     Image(systemName: s.running ? "checkmark.circle.fill" : "pause.circle.fill")
                         .foregroundStyle(s.running ? .green : .orange).font(.title2)
                 }
-                if s.background {
+                if s.on {
                     Text("It stays on when you close this window, and starts again when you log in to this Mac.").foregroundStyle(.secondary)
-                } else if s.running {
-                    Text("It was started in Terminal, and stops when you close that. Press \"Keep it on\" to have it start by itself from then on.").foregroundStyle(.secondary)
+                } else {
+                    Text("It stays off, also after you log in again, until you start it.").foregroundStyle(.secondary)
                 }
                 if s.running { // otherwise they are advice for the terminal
                     ForEach(s.lines, id: \.self) { Text($0).textSelection(.enabled) }
@@ -354,7 +362,8 @@ struct StatusView: View {
             Divider()
             HStack {
                 if let s = model.status {
-                    Button(s.action) { Task { await model.background(on: !s.background) } }.disabled(model.busy)
+                    Button { Task { await model.background(on: !s.on) } } label: { Label(s.action, systemImage: s.symbol) }
+                        .disabled(model.busy)
                     if model.busy { ProgressView().controlSize(.small) }
                     Spacer()
                     if let u = model.update, u.newer {
@@ -478,14 +487,15 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        func add(_ title: String, _ action: Selector?) {
+        func add(_ title: String, _ action: Selector?, symbol: String? = nil) {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
             (entry.target, entry.isEnabled) = (self, action != nil && !(model.busy && action != #selector(showWindow)))
+            entry.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
             menu.addItem(entry)
         }
         let s = model.status
-        add(s?.needs_setup == true ? "Setup is not finished" : s?.title ?? "Looking…", nil)
-        if let s, !s.needs_setup || s.background { add(s.action, #selector(startOrStop)) }
+        add(model.doing ?? (s?.needs_setup == true ? "Setup is not finished" : s?.title ?? "Looking…"), nil)
+        if let s, !s.needs_setup || s.on { add(s.action, #selector(startOrStop), symbol: s.symbol) }
         menu.addItem(.separator())
         if let u = model.update, u.newer {
             add("Update to \(u.newest)…", #selector(upgrade))
@@ -500,7 +510,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
     @objc private func startOrStop() {
         guard let s = model.status else { return }
         Task {
-            await model.background(on: !s.background)
+            await model.background(on: !s.on)
             if model.failure != nil { showWindow() }
         }
     }

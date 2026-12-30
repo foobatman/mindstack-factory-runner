@@ -59,7 +59,9 @@ var commands = []command{
 			return backgroundOn(ctx, dir, c.out)
 		})},
 	{name: "background off", about: "Stops the background runner, and does not start it at login.",
-		options: plainly(func(ctx context.Context, _ config.Dir, _ []string, c console) error { return backgroundOff(ctx, c.out) })},
+		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+			return backgroundOff(ctx, dir, c.out)
+		})},
 	{name: "update", about: "Installs the newest version and restarts the background runner.",
 		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error { return update(ctx, dir, c.out) })},
 	{name: "app setup", args: "[-connect]", about: "Setup for the Mac app: it talks in lines of JSON. In a terminal, use setup.",
@@ -80,6 +82,10 @@ var commands = []command{
 				return err
 			}
 			return json.NewEncoder(c.out).Encode(s)
+		})},
+	{name: "app stop", about: "Stops the runner for the Mac app, also one that is open in a terminal.",
+		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+			return errors.Join(backgroundOff(ctx, dir, c.out), stopRunner(ctx, dir))
 		})},
 	{name: "app update", args: "[-check]", about: "Fetches the newest installer for the Mac app. In a terminal, use update.",
 		options: func(f *flag.FlagSet) action {
