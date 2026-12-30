@@ -26,6 +26,8 @@ struct Update: Decodable {
     var path: String?
 }
 
+let installerID = "com.apple.installer"
+
 let steps = [
     ("connect", "Connect to your team"),
     ("image", "Prepare the virtual machine (about 5 minutes)"),
@@ -511,31 +513,38 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
     private var item: NSStatusItem?
     private var watching: Set<AnyCancellable> = []
     private var installer: AnyCancellable?
+    private var waiting = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        waiting = openedByInstaller()
+        if waiting { NSApp.setActivationPolicy(.accessory) } // no icon in the Dock yet
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = mainMenu()
         model.$pinned.sink { [weak self] in self?.showItem($0) }.store(in: &watching)
         model.$status.sink { [weak self] in self?.item?.button?.appearsDisabled = !($0?.running ?? false) }.store(in: &watching)
         model.$update.sink { [weak self] in self?.showLogo(update: $0?.newer == true) }.store(in: &watching)
-        if !(model.pinned && openedAtLogin()) { showWindow() }
-        stayInFrontAfterInstall()
+        if waiting { showWindowAfterInstaller() } else if !(model.pinned && openedAtLogin()) { showWindow() }
         Task { await model.start() }
     }
 
-    /// The installer opens the app while it is in front itself. When it is closed, macOS
-    /// shows what was used before it, over this window, as if the app had closed too.
-    private func stayInFrontAfterInstall() {
-        let id = "com.apple.installer"
-        guard !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return }
+    /// Whether the installer opened the app and is still there. A window would then only be in
+    /// its way, and when it is closed, macOS would bring what was used before it over ours.
+    private func openedByInstaller() -> Bool {
+        CommandLine.arguments.contains("--after-install") && !NSRunningApplication.runningApplications(withBundleIdentifier: installerID).isEmpty
+    }
+
+    /// Shows the window when the installer is closed. Opening the app shows it earlier.
+    private func showWindowAfterInstaller() {
         installer = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)
-            .filter { ($0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == id }
+            .filter { ($0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == installerID }
             .first()
             .delay(for: .seconds(0.3), scheduler: DispatchQueue.main) // after macOS has switched
             .sink { [weak self] _ in
-                guard let window = self?.window, window.isVisible, !window.isMiniaturized else { return }
-                window.orderFrontRegardless() // macOS may refuse to activate the app
-                window.makeKey()
-                NSApp.activate(ignoringOtherApps: true)
+                guard let self, self.window == nil else { return }
+                self.showWindow()
+                self.window?.orderFrontRegardless() // macOS may refuse to activate the app
             }
     }
 
