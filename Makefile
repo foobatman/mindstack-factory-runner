@@ -1,5 +1,5 @@
 # Needs Go 1.24 or later and a C compiler (on a Mac: xcode-select --install).
-.PHONY: build test integration dist check-mac release
+.PHONY: build test integration dist pkg check-mac release
 
 VERSION ?= dev
 
@@ -19,6 +19,11 @@ dist: build
 	rm -rf dist && mkdir dist
 	tar -czf dist/factory-runner-$$(go env GOOS)-$$(go env GOARCH).tar.gz factory-runner LICENSE README.md
 	cd dist && shasum -a 256 *.tar.gz > SHA256SUMS
+
+# Packs the Mac app and its installer, dist/factory-runner-darwin-arm64.pkg, for an
+# Apple silicon Mac. It is signed only if packaging/pkg.sh is told how.
+pkg: build
+	packaging/pkg.sh $(VERSION)
 
 test:
 	go vet ./...
@@ -41,8 +46,10 @@ check-mac:
 	@./factory-runner status | grep -q '^runner: not running' || { echo "stop the runner first" >&2; exit 1; }
 	$(MAKE) integration
 	$(MAKE) dist VERSION=$(VERSION)
+	$(MAKE) pkg VERSION=$(VERSION)
 	test "$$(./factory-runner version)" = "$(VERSION)"
 	packaging/check.sh $(VERSION)
+	packaging/check-pkg.sh $(VERSION)
 
 # Publishes the current commit of main from your Mac; it asks before publishing.
 release:

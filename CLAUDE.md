@@ -83,6 +83,7 @@ own credentials. Never ask for them, type them or read them for the developer.
 | --- | --- | --- |
 | `make test` | Vet (including integration test files) and unit tests with the race detector | Every change |
 | `make build` | Builds `./factory-runner` | Every change to `cmd/` or `internal/` |
+| `make pkg` | Packs the Mac app and its installer, on a Mac | Any change to `packaging/app/` or `cmd/factory-runner/app.go` |
 | `make check-mac` | What pull request CI cannot test, on a Mac | Once, before opening a pull request |
 | `make release` | Publishes `main` to everybody, from a Mac ([docs/releases.md](docs/releases.md)) | Only when the developer asks |
 | `make integration` | Boots real microVMs and checks isolation | Any change to the sandbox, network, image, harness or a pinned version |
@@ -91,7 +92,8 @@ own credentials. Never ask for them, type them or read them for the developer.
 | `./factory-runner status`, `./factory-runner logs` | Whether a runner is up, and what it did | Before stopping one |
 
 Stop the runner before `make integration`: a starting runner removes every
-`mf-` microVM. It may be running in the background (`factory runner status`). Never
+`mf-` microVM. It may be running in the background (`factory runner status`), and opening the Factory
+Runner app turns it on, unless it was stopped there. Never
 stop a runner the developer is using without asking.
 
 GitHub Actions:
@@ -116,7 +118,7 @@ Do not run it for every commit or later push: it takes minutes, and `make test` 
 enough while working. `make release` runs it again before anything is published.
 
 It runs the unit and isolation tests, packs the release archive and installs it
-into a temporary folder. It needs a built image and no runner running (ask before stopping
+into a temporary folder, and packs and checks the Mac installer. It needs a built image and no runner running (ask before stopping
 a developer's). If your
 session has no Mac, say plainly in the pull request that it was not run and that
 `make check-mac` must be.
@@ -137,7 +139,7 @@ decision: run it only when asked, never for a commit or a pull request.
 | `internal/image/` | Files baked into the guest image |
 | `internal/isolation/` | Isolation checks, used by `factory runner verify` and the integration tests |
 | `internal/config/` | The runner's folder, release limits, memory |
-| `packaging/` | The release script and its check. The `factory` command and the installer are in the `homebrew-factory` repository |
+| `packaging/` | The release script and its check, and in `app/` the Mac app (Swift) and its installer. The `factory` command and the installer are in the `homebrew-factory` repository |
 
 At run time everything lives in `~/.mindstack-factory`. `FACTORY_HOME` moves it;
 unit tests use that, and integration tests use whichever folder holds the image.
@@ -176,6 +178,9 @@ unit tests use that, and integration tests use whichever folder holds the image.
   in `internal/image/image.go`; Node and its hashes in `provision.sh`. After
   changing one, rebuild the image and run `make integration`.
 - Work on a branch. Update `docs/` in the same change as the behaviour.
+- A change to how people install, set up, update or remove the runner also updates the
+  [factory README](https://github.com/foobatman/homebrew-factory#readme), in a pull request there
+  that is merged after the release.
 - A change to a protection, a secret, what crosses the network or what a task can
   reach also updates [`docs/security.md`](https://github.com/foobatman/mindstack-factory-control-plane/blob/main/docs/security.md)
   in the control plane repository, in a paired pull request. That includes closing

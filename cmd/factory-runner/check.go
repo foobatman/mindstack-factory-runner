@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"strings"
@@ -17,34 +18,36 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/internal/sandbox/msb"
 )
 
-// login runs Claude Code's own setup-token command inside a microVM, then
-// stores the token the developer pastes back. It stays on this Mac.
-func login(ctx context.Context, dir config.Dir) error {
+// signInMachine boots the microVM in which people sign in to Claude.
+func signInMachine(ctx context.Context, dir config.Dir) (*msb.Provider, sandbox.VM, error) {
 	p, err := msb.Setup(ctx, dir)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if !p.HasImage(ctx) {
-		return errors.New("build the image first: factory runner image build")
+		return nil, nil, errors.New("build the image first: factory runner image build")
 	}
 	network, err := sandbox.NetworkFor("login")
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	vm, err := p.Create(ctx, sandbox.Spec{Name: "mf-login", CPUs: 2, MemoryMiB: 2048, Network: network})
+	return p, vm, err
+}
+
+// login runs Claude Code's own setup-token command inside a microVM, then
+// stores the token the developer pastes back. It stays on this Mac.
+func login(ctx context.Context, dir config.Dir) error {
+	p, vm, err := signInMachine(ctx, dir)
 	if err != nil {
 		return err
 	}
 	defer vm.Stop(context.Background())
-	if _, err := vm.Exec(ctx, sandbox.ExecSpec{Argv: []string{"/bin/bash", "-c",
-		"mkdir -p /run/factory/claude && chown factory:factory /run/factory/claude"}, User: "root"}); err != nil {
+	if err := claude.PrepareSignIn(ctx, vm); err != nil {
 		return err
 	}
-	env := claude.Env("")
-	delete(env, "CLAUDE_CODE_OAUTH_TOKEN")
-	env["TERM"] = "xterm-256color"
 	fmt.Println("Open the address it prints in your browser, then paste the code back.")
-	code, err := p.Attach(ctx, vm, claude.User, env, "claude", "setup-token")
+	code, err := p.Attach(ctx, vm, claude.User, claude.SignInEnv(), "claude", "setup-token")
 	if err != nil || code != 0 {
 		return fmt.Errorf("claude setup-token failed: exit %d %v", code, err)
 	}
@@ -53,7 +56,7 @@ func login(ctx context.Context, dir config.Dir) error {
 
 // verify runs the isolation checks in a microVM configured like a task's.
 // private is a repository that only its saved GitHub token can read, or empty.
-func verify(ctx context.Context, dir config.Dir, private string) error {
+func verify(ctx context.Context, dir config.Dir, private string, out io.Writer) error {
 	p, err := msb.Setup(ctx, dir)
 	if err != nil {
 		return err
@@ -101,15 +104,15 @@ func verify(ctx context.Context, dir config.Dir, private string) error {
 	for _, c := range isolation.Checks(canary, github != "", private) {
 		if err := isolation.Run(ctx, vm, c); err != nil {
 			failed++
-			fmt.Printf("FAIL %s\n%s\n", c.Name, plain(err.Error()))
+			fmt.Fprintf(out, "FAIL %s\n%s\n", c.Name, plain(err.Error()))
 			continue
 		}
-		fmt.Println("PASS", c.Name)
+		fmt.Fprintln(out, "PASS", c.Name)
 	}
 	if failed > 0 {
 		return fmt.Errorf("%d checks failed: do not give tasks to this Mac until they pass", failed)
 	}
-	fmt.Println("all checks passed")
+	fmt.Fprintln(out, "all checks passed")
 	return nil
 }
 

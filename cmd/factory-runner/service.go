@@ -235,7 +235,7 @@ func setupSteps(ctx context.Context, dir config.Dir) (running bool, err error) {
 	if id != nil {
 		// The control plane asks for approval of each repository when a task needs it.
 		step("Isolation checks")
-		return running, verify(ctx, dir, "")
+		return running, verify(ctx, dir, "", os.Stdout)
 	}
 
 	step("Repositories")
@@ -284,7 +284,7 @@ func setupSteps(ctx context.Context, dir config.Dir) (running bool, err error) {
 	}
 
 	step("Isolation checks")
-	return running, verify(ctx, dir, cfg.Repos[0])
+	return running, verify(ctx, dir, cfg.Repos[0], os.Stdout)
 }
 
 // runnerVersion is the version of the runner that started last, or empty if it

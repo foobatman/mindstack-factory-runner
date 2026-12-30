@@ -179,6 +179,9 @@ func (v *vm) Exec(ctx context.Context, e sandbox.ExecSpec) (int, error) {
 	if len(e.Stdin) > 0 {
 		opts = append(opts, m.WithExecStdinBytes(e.Stdin))
 	}
+	if e.Typed != nil {
+		opts = append(opts, m.WithExecTTY(true), m.WithExecStdinPipe())
+	}
 	h, err := v.sb.ExecStream(ctx, e.Argv[0], e.Argv[1:], opts...)
 	if err != nil {
 		return -1, err
@@ -190,6 +193,22 @@ func (v *vm) Exec(ctx context.Context, e sandbox.ExecSpec) (int, error) {
 	defer stopRecv()
 	done := make(chan struct{})
 	defer close(done)
+	if e.Typed != nil {
+		keys := h.TakeStdin()
+		go func() {
+			defer keys.Close()
+			for {
+				select {
+				case b := <-e.Typed:
+					if _, err := keys.Write(b); err != nil {
+						return // the process ended, or its microVM did
+					}
+				case <-done:
+					return
+				}
+			}
+		}()
+	}
 	go func() {
 		interrupt := e.Interrupt
 		for {

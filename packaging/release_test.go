@@ -18,6 +18,7 @@ cat "$FAKE/uname"
 echo "make $*" >> "$FAKE/changes"
 mkdir -p dist
 echo mac > dist/factory-runner-darwin-arm64.tar.gz
+echo app > dist/factory-runner-darwin-arm64.pkg
 `,
 	"gh": `#!/bin/sh
 case "$1 $2" in
@@ -127,11 +128,11 @@ func TestRelease(t *testing.T) {
 			}
 			if c.made != "" {
 				sums, _ := os.ReadFile(filepath.Join(work, "dist/SHA256SUMS"))
-				if strings.Count(string(sums), "\n") != 3 {
+				if strings.Count(string(sums), "\n") != 4 || !strings.Contains(string(sums), "factory-runner-darwin-arm64.pkg") {
 					t.Errorf("checksums: %q", sums)
 				}
 				for _, want := range []string{"make check-mac VERSION=" + c.made + "\n",
-					"gh release create " + c.made + " dist/factory-runner-darwin-arm64.tar.gz dist/factory-runner-linux-amd64.tar.gz dist/factory-runner-linux-arm64.tar.gz dist/SHA256SUMS", "--latest",
+					"gh release create " + c.made + " dist/factory-runner-darwin-arm64.tar.gz dist/factory-runner-darwin-arm64.pkg dist/factory-runner-linux-amd64.tar.gz dist/factory-runner-linux-arm64.tar.gz dist/SHA256SUMS", "--latest",
 					"gh workflow run linux.yml --repo foobatman/mindstack-factory-runner --ref main -f version=" + c.made + " -f commit="} {
 					if !strings.Contains(string(changes), want) {
 						t.Errorf("missing %q in %q", want, changes)
