@@ -338,10 +338,14 @@ struct StatusView: View {
             if let s = model.status {
                 HStack {
                     Header(title: model.doing ?? s.title)
-                    Image(systemName: s.running ? "checkmark.circle.fill" : "pause.circle.fill")
-                        .foregroundStyle(s.running ? .green : .orange).font(.title2)
+                    if model.doing == nil {
+                        Image(systemName: s.running ? "checkmark.circle.fill" : "pause.circle.fill")
+                            .foregroundStyle(s.running ? .green : .orange).font(.title2)
+                    }
                 }
-                if s.on {
+                if model.doing != nil {
+                    Text("This can take up to 90 seconds.").foregroundStyle(.secondary)
+                } else if s.on {
                     Text("It stays on when you close this window, and starts again when you log in to this Mac.").foregroundStyle(.secondary)
                 } else {
                     Text("It stays off, also after you log in again, until you start it.").foregroundStyle(.secondary)
