@@ -262,6 +262,9 @@ func challenge(ctx context.Context, base, pin string) ([]byte, error) {
 	if refusal(err) == protocol.CodeBadRequest { // it knows no such call
 		return nil, fmt.Errorf("%s cannot prove who it is: update the control plane first", base)
 	}
+	if err != nil && refusal(err) == "" {
+		return nil, fmt.Errorf("%s cannot be reached: %s", base, reason(err))
+	}
 	if err != nil {
 		return nil, err
 	}

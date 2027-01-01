@@ -468,10 +468,8 @@ struct StatusView: View {
                 } else {
                     Text("It stays off, also after you log in again, until you start it.").foregroundStyle(.secondary)
                 }
-                if s.running { // otherwise they are advice for the terminal
-                    if let code = s.code { authorise(code) }
-                    connection(s)
-                }
+                if let code = s.code { authorise(code) }
+                if s.running || s.control_plane != nil { connection(s) }
                 if s.signin_refused {
                     Label("Claude no longer accepts this Mac's sign-in. Tasks fail until you sign in again.", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
@@ -552,7 +550,8 @@ extension StatusView {
             }
             detail("Person", s.person)
             detail("Runner", s.runner_id)
-            detail("Connection", s.lines.isEmpty ? nil : s.lines.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: "\n"))
+            // While the runner is off, they are advice for the terminal.
+            detail("Connection", s.lines.isEmpty || !s.running ? nil : s.lines.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: "\n"))
         }
     }
 

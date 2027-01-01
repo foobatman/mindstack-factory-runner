@@ -59,13 +59,16 @@ func TestMoveOnlyToTheSameControlPlane(t *testing.T) {
 		"another control plane": {at(t, &server{t: t, key: other}), "another control plane", true},
 		"one that passes it on": {at(t, relay), "reached at " + old, false},
 		"something else":        {at(t, http.NotFoundHandler()), "404", false},
-		"nothing":               {"http://127.0.0.1:1", "refused", false},
+		"nothing":               {"http://127.0.0.1:1", "http://127.0.0.1:1 cannot be reached", false},
 		"no https":              {"http://factory.example.com", "https", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := Move(context.Background(), dir, c.url)
 			if err == nil || !strings.Contains(err.Error(), c.want) || errors.Is(err, ErrOtherControlPlane) != c.other {
 				t.Errorf("error %v", err)
+			}
+			if err != nil && strings.Contains(err.Error(), "dial tcp") {
+				t.Errorf("not for people: %v", err)
 			}
 			if id, err := Load(dir); err != nil || id.URL != old {
 				t.Errorf("saved %+v, %v", id, err)
