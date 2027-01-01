@@ -402,10 +402,7 @@ func appEnroll(ctx context.Context, dir config.Dir, old *uplink.Identity, entere
 	if err != nil {
 		return false, err
 	}
-	c.done = "This Mac is connected to " + e.URL + " now."
-	if e.Awaiting {
-		c.done = "This Mac joined " + e.URL + "."
-	}
+	c.done = "This Mac joined " + e.URL + "." // the runner may be off, or have to wait for approval
 	if untold != nil {
 		fmt.Fprintf(log, "%s could not be told that runner %s left: %v\n", old.URL, plain(old.RunnerID), untold)
 		c.done += " " + old.URL + " could not be told, so it may still list this Mac."
