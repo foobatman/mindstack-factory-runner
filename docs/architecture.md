@@ -31,6 +31,9 @@ output, so it opens no port, and it decides nothing itself (`cmd/factory-runner/
 - While this Mac waits for approval, the app shows its key's fingerprint as the authorisation code,
   for its owner to type on the control plane's web page. `factory runner status` still says to read
   it to the operator, who may approve in a terminal.
+- `app address` changes where this Mac reaches its control plane: see "Another address" below. If
+  another control plane answers there, the app asks for its key and a code, as for connecting, says
+  how many tasks will be stopped, and leaves the old one only once the new one has taken the code.
 - `app login` signs in again, with the same microVM and checks, and changes nothing else. The old
   sign-in stays until there is a new one, which a runner that is on uses from its next task.
 - When Claude refuses the sign-in during a task, the runner writes the empty file `signin-refused`
@@ -64,6 +67,14 @@ decoded strictly, everything else leniently.
   that names another is refused. The request names the proved key too, under the Mac's
   signature, so a control plane refuses one that a server with another key passed on. There is no default address: any program can listen on
   a port of this Mac.
+- **Another address.** `factory runner move` and the app take a new address for the same
+  control plane (`uplink.Move`). The server there has to prove the key that this Mac saved when it
+  enrolled, and that it is meant to be at that address, with the same call to `hello`. Only the address is then
+  changed, so no code or approval is needed. A runner that is on gives up its call, and
+  goes on at the new address with the same tasks. What is still said at the old one no longer counts.
+- **Another control plane.** The app can also change to one (`uplink.Switch`): it enrolls there
+  first, and then asks the old one to revoke this Mac. If enrolling fails, nothing has changed. In
+  a terminal it is `unenroll`, then `enroll`.
 - **Approval.** While a reply to a sync says `awaiting_approval`, everything else in it is
   ignored, the lease is not renewed and the runner asks every 5 seconds. The state is
   in the status file, so the owner is told of the approval after a restart too.

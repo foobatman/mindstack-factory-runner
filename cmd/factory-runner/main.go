@@ -44,6 +44,7 @@ Set up, once:
                                           factory runner repo list, factory runner repo remove
   factory runner github-token             save a token for private repos and pull requests
   factory runner enroll <code>            connect this Mac to a control plane; it asks first (-yes: does not)
+  factory runner move <address>           reach the same control plane at a new address
   factory runner unenroll                 disconnect it; it asks first (-yes: does not)
   factory runner verify                   check the isolation
   factory runner doctor                   check this Mac
@@ -57,6 +58,7 @@ Run:
   factory runner status                   whether it is running and connected, and its tasks
   factory runner logs [-f]                what it has been doing
   factory runner app setup                 what the Mac app runs, with
+                                          factory runner app address,
                                           factory runner app status and
                                           factory runner app update; not for people
 

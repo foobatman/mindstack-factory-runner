@@ -47,11 +47,14 @@ func KeyPin(der []byte) string {
 // it is reached at another address.
 var ErrOtherAddress = errors.New("the control plane is reached at another address")
 
+// ErrOtherKey means that another control plane answered, or something that is none.
+var ErrOtherKey = errors.New("the control plane has another key than the expected one")
+
 // Verify checks that the answer comes from the control plane with the key that
 // pin names, and was given for this address and nonce.
 func (r *HelloResponse) Verify(pin, address, nonce string) error {
 	if subtle.ConstantTimeCompare([]byte(KeyPin(r.ControlKey)), []byte(pin)) != 1 {
-		return errors.New("the control plane has another key than the expected one")
+		return ErrOtherKey
 	}
 	key, err := ParsePublicKey(r.ControlKey)
 	if err != nil {

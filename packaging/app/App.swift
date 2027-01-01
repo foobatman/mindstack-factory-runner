@@ -5,7 +5,7 @@ import Combine
 import ServiceManagement
 import SwiftUI
 
-/// One line from "factory-runner app setup" or "app login".
+/// One line from "factory-runner app setup", "app login" or "app address".
 struct Message: Decodable {
     var step, state, ask, text, open, problem: String?
     var finished: Bool?
@@ -40,7 +40,7 @@ let steps = [
 final class Model: ObservableObject {
     enum Page { case loading, setup, status }
     /// What the setup page is for.
-    enum Job { case setup, connect, signIn }
+    enum Job { case setup, connect, signIn, address }
 
     @Published var page = Page.loading
     @Published var status: Status?
@@ -207,6 +207,7 @@ final class Model: ObservableObject {
         case .setup: ["app", "setup"]
         case .connect: ["app", "setup", "-connect"]
         case .signIn: ["app", "login"]
+        case .address: ["app", "address"]
         }
         let p = program(arguments), inPipe = Pipe(), outPipe = Pipe()
         p.standardInput = inPipe
@@ -256,6 +257,7 @@ final class Model: ObservableObject {
         }
         if m.finished == true {
             page = .status
+            notice = m.text
             if job == .signIn {
                 status?.signin_refused = false // the next refresh is a moment away
                 notice = "You are signed in to Claude again. Tasks that failed go on when you send them a message."
@@ -266,8 +268,16 @@ final class Model: ObservableObject {
     private func ended(_ p: Process) {
         guard p === setup else { return }
         finishSetup()
-        if page == .setup && problem == nil { problem = job == .signIn ? "Signing in stopped before it was finished." : "Setup stopped before it was finished." }
+        if page == .setup && problem == nil { problem = stopped }
         Task { if page == .status { await refresh() } }
+    }
+
+    private var stopped: String {
+        switch job {
+        case .setup, .connect: "Setup stopped before it was finished."
+        case .signIn: "Signing in stopped before it was finished."
+        case .address: "This stopped before it was finished."
+        }
     }
 
     private func finishSetup() {
@@ -315,14 +325,14 @@ struct SetupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Header(title: model.job == .signIn ? "Sign in to Claude again" : "Set up the factory runner")
-            ForEach(steps.filter { model.job != .signIn || $0.0 == "signin" }, id: \.0) { name, title in
+            Header(title: title)
+            ForEach(shown, id: \.0) { name, title in
                 HStack(spacing: 10) {
                     icon(model.states[name]).frame(width: 18, height: 18)
                     Text(title).foregroundStyle(model.states[name] == nil ? .secondary : .primary)
                 }
             }
-            Divider()
+            if !shown.isEmpty { Divider() }
             if let problem = model.problem {
                 Text(problem).foregroundStyle(.red).textSelection(.enabled)
                 if !model.settingUp {
@@ -330,8 +340,26 @@ struct SetupView: View {
                 }
             }
             question
+            if model.job == .address && model.settingUp && model.ask == nil { ProgressView().controlSize(.small) }
             if model.job != .setup { Button("Back") { model.back() } }
             Spacer(minLength: 0)
+        }
+    }
+
+    private var title: String {
+        switch model.job {
+        case .setup, .connect: "Set up the factory runner"
+        case .signIn: "Sign in to Claude again"
+        case .address: "Change the control plane"
+        }
+    }
+
+    /// The steps to tick off. Changing the address has only one.
+    private var shown: [(String, String)] {
+        switch model.job {
+        case .setup, .connect: steps
+        case .signIn: steps.filter { $0.0 == "signin" }
+        case .address: []
         }
     }
 
@@ -347,6 +375,7 @@ struct SetupView: View {
     @ViewBuilder private var question: some View {
         switch model.ask?.ask {
         case "connect":
+            if let why = model.ask?.text { Text(why).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
             Text("Copy these from the Connect page of the Mindstack factory. The code works for 10 minutes. If you got a command instead, paste all of it into Address.")
                 .fixedSize(horizontal: false, vertical: true)
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
@@ -356,6 +385,15 @@ struct SetupView: View {
             }
             Button("Continue", action: connect).keyboardShortcut(.defaultAction)
                 .disabled((address + key + code).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        case "address":
+            if let now = model.ask?.text {
+                Text("This Mac uses \(now). If your control plane has a new address, enter it here. Running tasks go on.")
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+            TextField("New address", text: $address, prompt: Text("https://…"))
+                .textFieldStyle(.roundedBorder).autocorrectionDisabled().onSubmit(move)
+            Button("Continue", action: move).keyboardShortcut(.defaultAction)
+                .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         case "confirm":
             Text(model.ask?.text ?? "").textSelection(.enabled)
             HStack {
@@ -393,6 +431,11 @@ struct SetupView: View {
     private func connect() {
         guard model.ask?.ask == "connect", let line = try? JSONEncoder().encode(["address": address, "key": key, "code": code]) else { return }
         model.answer(String(decoding: line, as: UTF8.self))
+    }
+
+    private func move() {
+        guard model.ask?.ask == "address", !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        model.answer(address)
     }
 
     private func send() {
@@ -496,7 +539,17 @@ extension StatusView {
     /// Which control plane this is, and how the link to it is doing.
     private func connection(_ s: Status) -> some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 8) {
-            detail("Control plane", s.control_plane)
+            if let address = s.control_plane {
+                GridRow {
+                    Text("Control plane").foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(address).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Change…") { model.setUp(.address) }.controlSize(.small).disabled(model.busy)
+                            .help("Use another address, or another control plane")
+                    }
+                }
+            }
             detail("Person", s.person)
             detail("Runner", s.runner_id)
             detail("Connection", s.lines.isEmpty ? nil : s.lines.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: "\n"))

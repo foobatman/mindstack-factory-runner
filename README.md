@@ -167,6 +167,10 @@ with `factory runner task start` stay on your Mac.
   only checks a name. The GitHub token is the other limit: a private repository that
   it cannot read stays out of reach. A task started on this Mac is still refused at
   once, until you run `factory runner repo add`.
+- **A new address.** If your control plane moves, click **Change…** beside its address in the
+  Mac app, or run `factory runner move https://new.example.com`. The server there has to
+  prove that it is the same control plane. You need no code, and tasks go on. In the app you can also change
+  to another control plane, with its key and a code from its Connect page. Unfinished tasks from the old one then stop.
 - **Disconnecting.** `factory runner unenroll` names the tasks it will stop, asks,
   tells the control plane to revoke this Mac, and forgets it. If the control
   plane cannot be reached, the Mac is disconnected all the same, and the operator
