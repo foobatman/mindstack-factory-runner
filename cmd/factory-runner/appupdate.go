@@ -21,9 +21,12 @@ import (
 )
 
 const (
-	releases = "https://github.com/foobatman/mindstack-factory-runner/releases"
-	pkgName  = "factory-runner-darwin-arm64.pkg"
-	pkgMax   = 500 << 20
+	// Of a public repository that has the files of every part. The runner's are the latest
+	// release there, and its tags begin with tagPrefix.
+	releases  = "https://github.com/foobatman/homebrew-factory/releases"
+	tagPrefix = "runner-"
+	pkgName   = "factory-runner-darwin-arm64.pkg"
+	pkgMax    = 500 << 20
 )
 
 // appUpdate is what "app update" prints.
@@ -83,16 +86,16 @@ func latestRelease(ctx context.Context, base string) (string, error) {
 		return "", err
 	}
 	res.Body.Close()
-	tag := path.Base(res.Header.Get("Location"))
-	if !releaseRe.MatchString(tag) {
+	latest, ok := strings.CutPrefix(path.Base(res.Header.Get("Location")), tagPrefix)
+	if !ok || !releaseRe.MatchString(latest) {
 		return "", errors.New("the newest version could not be found")
 	}
-	return tag, nil
+	return latest, nil
 }
 
 // fetchPackage downloads the installer of a release and checks it against the
 // release's checksums. It keeps one installer at a time.
-func fetchPackage(ctx context.Context, dir config.Dir, base, tag string) (string, error) {
+func fetchPackage(ctx context.Context, dir config.Dir, base, version string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	folder := dir.Path("update")
@@ -102,7 +105,7 @@ func fetchPackage(ctx context.Context, dir config.Dir, base, tag string) (string
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return "", err
 	}
-	from := base + "/download/" + tag + "/"
+	from := base + "/download/" + tagPrefix + version + "/"
 	var sums strings.Builder
 	if err := download(ctx, from+"SHA256SUMS", &sums, 1<<20); err != nil {
 		return "", err
@@ -120,7 +123,7 @@ func fetchPackage(ctx context.Context, dir config.Dir, base, tag string) (string
 	if !strings.Contains("\n"+sums.String(), "\n"+hex.EncodeToString(sum.Sum(nil))+"  "+pkgName+"\n") {
 		return "", errors.New("the download is damaged: its checksum is wrong. Try again")
 	}
-	done := filepath.Join(folder, "factory-runner-"+tag+".pkg")
+	done := filepath.Join(folder, "factory-runner-"+version+".pkg")
 	return done, os.Rename(part, done)
 }
 

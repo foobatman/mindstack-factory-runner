@@ -85,7 +85,7 @@ own credentials. Never ask for them, type them or read them for the developer.
 | `make build` | Builds `./factory-runner` | Every change to `cmd/` or `internal/` |
 | `make pkg` | Packs the Mac app and its installer, on a Mac | Any change to `packaging/app/` or `cmd/factory-runner/app.go` |
 | `make check-mac` | What pull request CI cannot test, on a Mac | Once, before opening a pull request |
-| `make release` | Publishes `main` to everybody, from a Mac ([docs/releases.md](docs/releases.md)) | Only when the developer asks |
+| `make release` | Publishes `main` to everybody, here and in `homebrew-factory`, from a Mac ([docs/releases.md](docs/releases.md)) | Only when the developer asks |
 | `make integration` | Boots real microVMs and checks isolation | Any change to the sandbox, network, image, harness or a pinned version |
 | `./factory-runner image build` | Rebuilds the guest image | After anything in `internal/image` changes |
 | `go test -run TestName ./internal/runner` | One test | While working |
