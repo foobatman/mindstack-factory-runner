@@ -76,7 +76,9 @@ make release
 
 It checks that the Linux tests passed on that commit, runs `make check-mac` (unit and
 isolation tests, release archive, installation), shows the version and commit, and asks. On
-yes it publishes those files, using your `gh` sign-in. The Linux programs, for Intel and ARM,
+yes it publishes those files twice, using your `gh` sign-in, which needs write access to both: here, and in the
+public repository [homebrew-factory](https://github.com/foobatman/homebrew-factory/releases) as
+`runner-v0.1.9`, where the installer and the app's update find them. If it fails in between, run it again. The Linux programs, for Intel and ARM,
 are built meanwhile by GitHub (`linux.yml`), because the runner uses C code. **There is one kind of release:
 everybody who installs or updates from then on gets it.** So try a build from source first
 (`make build`, then `./factory-runner start`).
@@ -86,8 +88,12 @@ A version is `v<VERSION>.<n>`, one above the last one published, such as `v0.1.7
 
 **If a release is bad**, fix it on `main` and publish again. Until that is ready, mark the
 one before it as the latest, and new installations and updates get that:
-`gh release edit <version> --latest`.
+`gh release edit runner-<version> --latest --repo foobatman/homebrew-factory`.
+Only a release of the runner may be the latest one in `homebrew-factory`: the control plane's are there too.
 
 The files are `factory-runner-darwin-arm64.tar.gz`, `factory-runner-darwin-arm64.pkg`, `factory-runner-linux-amd64.tar.gz`,
 `factory-runner-linux-arm64.tar.gz` and `SHA256SUMS`. The installer script and the app's update find them
 by these names, so do not change them. They must stay public.
+
+**Before making this repository private:** the control plane's build downloads `protocol/` from here, on GitHub and on a
+developer's computer, and would need access to it.

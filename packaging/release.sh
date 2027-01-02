@@ -1,12 +1,28 @@
 #!/bin/sh
 # Publishes the current commit of main from a Mac ("make release"). CI has no Mac,
 # so this is the only way a build is published. It runs "make check-mac", asks, and
-# makes a release of the files that were checked. Everybody who installs or updates
-# from then on gets it. It uses your "gh" sign-in; no token is needed.
+# makes a release of the files that were checked, here and in the public repository
+# homebrew-factory. Everybody who installs or updates from then on gets it. It uses your
+# "gh" sign-in; no token is needed.
+# If it fails after the release was made, run it again to finish.
 set -eu
 cd "$(dirname "$0")/.."
 repo=${GITHUB_REPOSITORY:-foobatman/mindstack-factory-runner}
 fail() { echo "release: $1" >&2; exit 1; }
+confirm() {
+  printf '%s [y/N] ' "$1"
+  read -r answer || answer=
+  case $answer in y | Y | yes) ;; *) fail "nothing was published" ;; esac
+}
+# Puts a release in the public repository, where the app and the installer look: the files
+# that were published here, also when this is run again.
+update_tap() {
+  published=$(mktemp -d)
+  trap 'rm -rf "$published"' EXIT
+  gh release download "$1" --repo "$repo" --dir "$published"
+  packaging/tap-release.sh runner "$1" "$published" true ||
+    fail "$1 is published here but not in homebrew-factory: run this again"
+}
 
 [ "$(uname -sm)" = "Darwin arm64" ] || fail "needs an Apple silicon Mac"
 [ -z "$(git status --porcelain)" ] || fail "there are uncommitted changes"
@@ -20,8 +36,13 @@ base=v$(cat VERSION)
 all=$(gh release list --repo "$repo" --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName')
 numbers=$(echo "$all" | awk -F. -v b="$base" '$1 "." $2 == b && NF == 3 && $3 ~ /^[0-9]+$/ { print $3 }' | sort -n)
 tags=$(git ls-remote --tags origin)
+# Already published from this commit: only the public repository may be left to do.
 for n in $numbers; do
-  if echo "$tags" | grep -qx "$commit	refs/tags/$base.$n"; then fail "$base.$n is already published from this commit"; fi
+  if echo "$tags" | grep -qx "$commit	refs/tags/$base.$n"; then
+    confirm "$base.$n is already published from this commit. Finish it in homebrew-factory?"
+    update_tap "$base.$n"
+    exit 0
+  fi
 done
 last=$(echo "$numbers" | tail -n 1)
 version=$base.$((${last:-0} + 1))
@@ -54,9 +75,9 @@ done
 echo
 echo "version: $version"
 echo "commit:  $(git log -1 --format='%H %s')"
-printf 'Publish this for everybody? [y/N] '
-read -r answer || answer=
-case $answer in y | Y | yes) ;; *) fail "nothing was published" ;; esac
+confirm "Publish this for everybody?"
 gh release create "$version" dist/factory-runner-darwin-arm64.tar.gz dist/factory-runner-darwin-arm64.pkg \
   dist/factory-runner-linux-amd64.tar.gz dist/factory-runner-linux-arm64.tar.gz dist/SHA256SUMS \
   --repo "$repo" --target "$commit" --title "$version" --latest --generate-notes
+rm -rf "$linux"
+update_tap "$version"

@@ -31,6 +31,7 @@ case "$1 $2" in
     echo intel > "$2/a/factory-runner-linux-amd64.tar.gz"
     echo arm > "$2/b/factory-runner-linux-arm64.tar.gz" ;;
   "release list") cat "$FAKE/list" ;;
+  "release download") echo "gh $*" >> "$FAKE/changes" ;;
   "release create") echo "gh $*" >> "$FAKE/changes" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
@@ -45,15 +46,16 @@ func TestRelease(t *testing.T) {
 	type setup struct {
 		uname, passed, list, answer string
 		dirty, behind, linuxFails   bool
+		tapFails                    bool
 		tagHere, tagElsewhere       string
 		fails                       string
-		made                        string // the version released
+		made, tapped                string // versions released here and in the public repository
 	}
 	ok := setup{uname: "Darwin arm64", passed: "1", list: "v0.1.2\nv0.1.10\nv0.1.0-rc.99\nv0.2.7\n", answer: "y\n"}
 	with := func(change func(*setup)) setup { c := ok; change(&c); return c }
 	for name, c := range map[string]setup{
-		"the next number":     with(func(c *setup) { c.made = "v0.1.11" }),
-		"the first ever":      with(func(c *setup) { c.list, c.made = "v0.1.0-rc.4\n", "v0.1.1" }),
+		"the next number":     with(func(c *setup) { c.made, c.tapped = "v0.1.11", "v0.1.11" }),
+		"the first ever":      with(func(c *setup) { c.list, c.made, c.tapped = "v0.1.0-rc.4\n", "v0.1.1", "v0.1.1" }),
 		"answered no":         with(func(c *setup) { c.answer, c.fails = "n\n", "nothing was published" }),
 		"no answer":           with(func(c *setup) { c.answer, c.fails = "", "nothing was published" }),
 		"not a Mac":           with(func(c *setup) { c.uname, c.fails = "Linux x86_64", "needs an Apple silicon Mac" }),
@@ -62,7 +64,11 @@ func TestRelease(t *testing.T) {
 		"Linux checks":        with(func(c *setup) { c.passed, c.fails = "0", "have not passed" }),
 		"the tag is taken":    with(func(c *setup) { c.tagElsewhere, c.fails = "v0.1.11", "already exists" }),
 		"Linux build":         with(func(c *setup) { c.linuxFails, c.fails = true, "the Linux build failed" }),
-		"run again":           with(func(c *setup) { c.tagHere, c.fails = "v0.1.10", "already published" }),
+		"run again":           with(func(c *setup) { c.tagHere, c.tapped = "v0.1.10", "v0.1.10" }),
+		"run again, no":       with(func(c *setup) { c.tagHere, c.answer, c.fails = "v0.1.10", "n\n", "nothing was published" }),
+		"the public repository fails": with(func(c *setup) {
+			c.tapFails, c.made, c.tapped, c.fails = true, "v0.1.11", "v0.1.11", "run this again"
+		}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -89,6 +95,11 @@ func TestRelease(t *testing.T) {
 			write(t, filepath.Join(dir, "passed"), c.passed+"\n", 0o600)
 			write(t, filepath.Join(dir, "list"), c.list, 0o600)
 			write(t, filepath.Join(work, "packaging/release.sh"), string(script), 0o700)
+			tap := "#!/bin/sh\n[ -d \"$3\" ] && echo \"tap $1 $2 $4\" >> \"$FAKE/changes\"\n"
+			if c.tapFails {
+				tap += "exit 1\n"
+			}
+			write(t, filepath.Join(work, "packaging/tap-release.sh"), tap, 0o700)
 			write(t, filepath.Join(work, "VERSION"), "0.1\n", 0o600)
 
 			git("init", "-q", "-b", "main")
@@ -121,6 +132,12 @@ func TestRelease(t *testing.T) {
 			changes, _ := os.ReadFile(filepath.Join(dir, "changes"))
 			if (err != nil) != (c.fails != "") || !strings.Contains(string(out), c.fails) {
 				t.Fatalf("%v: %s", err, out)
+			}
+			// In the public repository the runner's is the latest release: the app and the installer look there.
+			tapped := strings.Contains(string(changes), "gh release download "+c.tapped+" ") &&
+				strings.Contains(string(changes), "tap runner "+c.tapped+" true\n")
+			if (c.tapped != "" && !tapped) || (c.tapped == "" && strings.Contains(string(changes), "tap ")) {
+				t.Errorf("public repository: changed %q", changes)
 			}
 			created := strings.Contains(string(changes), "gh release create ")
 			if created != (c.made != "") {

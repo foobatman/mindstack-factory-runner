@@ -559,10 +559,10 @@ func releasesAt(t *testing.T, tag, pkg, sums string) string {
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/latest":
-			http.Redirect(w, r, "/tag/"+tag, http.StatusFound)
-		case "/download/" + tag + "/" + pkgName:
+			http.Redirect(w, r, "/tag/runner-"+tag, http.StatusFound)
+		case "/download/runner-" + tag + "/" + pkgName:
 			io.WriteString(w, pkg)
-		case "/download/" + tag + "/SHA256SUMS":
+		case "/download/runner-" + tag + "/SHA256SUMS":
 			io.WriteString(w, sums)
 		default:
 			http.NotFound(w, r)
@@ -608,8 +608,15 @@ func TestAppUpdate(t *testing.T) {
 			t.Errorf("%s: left %q", name, left)
 		}
 	}
-	if latest, err := latestRelease(ctx, releasesAt(t, "..%2Fx", "", "")); err == nil {
-		t.Errorf("accepted %q", latest)
+	for _, tag := range []string{"..%2Fx", "v0.2.0-control-plane", ""} {
+		if latest, err := latestRelease(ctx, releasesAt(t, tag, "", "")); err == nil {
+			t.Errorf("accepted %q", latest)
+		}
+	}
+	other := httptest.NewServer(http.RedirectHandler("/tag/control-plane-v0.1.7", http.StatusFound))
+	defer other.Close()
+	if latest, err := latestRelease(ctx, other.URL); err == nil {
+		t.Errorf("took the control plane's release for its own: %q", latest)
 	}
 }
 
