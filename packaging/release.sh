@@ -15,7 +15,7 @@ confirm() {
   case $answer in y | Y | yes) ;; *) fail "nothing was published" ;; esac
 }
 # Puts a release in the public repository, where the app and the installer look: the files
-# that were published here. Apps up to v0.1.8 look here, so both have them.
+# that were published here, also when this is run again.
 update_tap() {
   published=$(mktemp -d)
   trap 'rm -rf "$published"' EXIT

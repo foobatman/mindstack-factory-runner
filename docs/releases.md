@@ -88,14 +88,12 @@ A version is `v<VERSION>.<n>`, one above the last one published, such as `v0.1.7
 
 **If a release is bad**, fix it on `main` and publish again. Until that is ready, mark the
 one before it as the latest, and new installations and updates get that:
-`gh release edit runner-<version> --latest --repo foobatman/homebrew-factory`, and
-`gh release edit <version> --latest` here, for apps up to v0.1.8.
+`gh release edit runner-<version> --latest --repo foobatman/homebrew-factory`.
 Only a release of the runner may be the latest one in `homebrew-factory`: the control plane's are there too.
 
 The files are `factory-runner-darwin-arm64.tar.gz`, `factory-runner-darwin-arm64.pkg`, `factory-runner-linux-amd64.tar.gz`,
 `factory-runner-linux-arm64.tar.gz` and `SHA256SUMS`. The installer script and the app's update find them
 by these names, so do not change them. They must stay public.
 
-**Apps up to v0.1.8 look for updates in this repository.** Making it private cuts off every Mac that
-still has one of them, so wait until all have v0.1.9 or later. The control plane's build also downloads this
-repository's `protocol/`, and would need access to it.
+**Before making this repository private:** the control plane's build downloads `protocol/` from here, on GitHub and on a
+developer's computer, and would need access to it.
