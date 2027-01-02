@@ -140,6 +140,29 @@ operator in person or on a call, not where you got the code. They have one day:
 	return nil
 }
 
+// moveTo is for the command line. It changes only the address.
+func moveTo(ctx context.Context, dir config.Dir, address string, c console) error {
+	id, err := uplink.Load(dir)
+	if err != nil {
+		return err
+	}
+	if id == nil {
+		return errors.New("this Mac is not enrolled with a control plane")
+	}
+	err = move(ctx, dir, id, address)
+	if errors.Is(err, uplink.ErrOtherControlPlane) {
+		return fmt.Errorf("%w. To change to another control plane, run factory runner unenroll, then the command that comes with its code", err)
+	}
+	if err != nil {
+		return err
+	}
+	if id, err = uplink.Load(dir); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "This Mac uses %s now. A runner that is on goes on there by itself, and its tasks too.\n", id.URL)
+	return nil
+}
+
 // unenroll disconnects this Mac and has the control plane stop trusting it.
 func unenroll(ctx context.Context, dir config.Dir, yes bool, c console) error {
 	id, loadErr := uplink.Load(dir)

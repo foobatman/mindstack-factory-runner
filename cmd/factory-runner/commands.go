@@ -75,6 +75,10 @@ var commands = []command{
 		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error {
 			return appSignIn(ctx, dir, realParts(dir), c.in, c.out)
 		})},
+	{name: "app address", about: "Changes the control plane's address for the Mac app, in lines of JSON. In a terminal, use move.",
+		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error {
+			return appAddress(ctx, dir, c.in, c.out)
+		})},
 	{name: "app status", about: "Status for the Mac app, in JSON. In a terminal, use status.",
 		options: plainly(func(ctx context.Context, dir config.Dir, _ []string, c console) error {
 			exe, err := os.Executable()
@@ -140,6 +144,10 @@ var commands = []command{
 				return enroll(ctx, dir, *address, *key, args[0], *yes, c)
 			}
 		}},
+	{name: "move", args: "<address>", takes: 1, about: "Reaches the same control plane at a new address. Tasks go on.",
+		options: plainly(func(ctx context.Context, dir config.Dir, args []string, c console) error {
+			return moveTo(ctx, dir, args[0], c)
+		})},
 	{name: "unenroll", args: "[-yes]", about: "Disconnects this Mac from the control plane. It asks first.",
 		options: func(f *flag.FlagSet) action {
 			yes := f.Bool("yes", false, "disconnect without asking")

@@ -1,5 +1,5 @@
-// What the Mac app runs. The app only shows what "app setup" and "app login" say, and
-// passes on what is typed, so that everything that matters is decided, and tested, here.
+// What the Mac app runs. The app only shows what "app setup", "app login" and "app address"
+// say, and passes on what is typed, so that everything that matters is decided, and tested, here.
 package main
 
 import (
@@ -21,16 +21,16 @@ import (
 	"github.com/foobatman/mindstack-factory-runner/internal/uplink"
 )
 
-// appMessage is one line of JSON from "app setup" or "app login". One of the fields
+// appMessage is one line of JSON from "app setup", "app login" or "app address". One of the fields
 // before State is set. packaging/app/App.swift reads these names.
 type appMessage struct {
 	Step     string `json:"step,omitempty"`    // connect, image, signin, checks or background
-	Ask      string `json:"ask,omitempty"`     // connect, confirm or code; answered with one line, connect with readEntered's
+	Ask      string `json:"ask,omitempty"`     // connect, confirm, code or address; answered with one line, connect with readEntered's
 	Open     string `json:"open,omitempty"`    // an address for the browser
 	Problem  string `json:"problem,omitempty"` // it asks again after this, or ends
 	Finished bool   `json:"finished,omitempty"`
 	State    string `json:"state,omitempty"` // of Step: running or done
-	Text     string `json:"text,omitempty"`  // what a confirm asks
+	Text     string `json:"text,omitempty"`  // what a confirm asks, the address until now, why connect asks, or what was done
 }
 
 // appState is what "app status" prints.
@@ -170,6 +170,7 @@ func readEntered(line string) (address, key, code string, err error) {
 type conversation struct {
 	out   *json.Encoder
 	typed <-chan string
+	done  string // what to say at the end, if it is not plain
 }
 
 func (c *conversation) say(m appMessage) { c.out.Encode(m) }
@@ -252,7 +253,7 @@ func converse(ctx context.Context, in io.Reader, out io.Writer, do func(context.
 		c.say(appMessage{Problem: err.Error()})
 		return err
 	}
-	c.say(appMessage{Finished: true})
+	c.say(appMessage{Finished: true, Text: c.done})
 	return nil
 }
 
@@ -337,7 +338,7 @@ func appConnect(ctx context.Context, dir config.Dir, wanted bool, c *conversatio
 		if err != nil {
 			return err
 		}
-		done, err := appEnroll(ctx, dir, text, c, log)
+		done, err := appEnroll(ctx, dir, nil, text, c, log)
 		if done || ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -348,8 +349,8 @@ func appConnect(ctx context.Context, dir config.Dir, wanted bool, c *conversatio
 }
 
 // appEnroll reports whether this Mac is enrolled now. Without an error, the person
-// said no.
-func appEnroll(ctx context.Context, dir config.Dir, entered string, c *conversation, log io.Writer) (bool, error) {
+// said no. If it is enrolled already, as old, it leaves that control plane for the new one.
+func appEnroll(ctx context.Context, dir config.Dir, old *uplink.Identity, entered string, c *conversation, log io.Writer) (bool, error) {
 	url, key, code, err := readEntered(entered)
 	if err != nil {
 		return false, err
@@ -369,15 +370,110 @@ func appEnroll(ctx context.Context, dir config.Dir, entered string, c *conversat
 	if len(cfg.Repos) > 0 { // allowed on this Mac before, so tasks can use them at once
 		allows = "your Claude account, and to work on " + plain(strings.Join(cfg.Repos, ", ")) + " with your GitHub token. "
 	}
+	leaves := ""
+	if old != nil {
+		tasks, err := remoteTasks(dir, old.RunnerID)
+		if err != nil {
+			return false, err
+		}
+		leaves = "This Mac then leaves " + old.URL + ". "
+		if n := len(tasks); n == 1 {
+			leaves += "1 task from there that is not finished will be stopped. "
+		} else if n > 1 {
+			leaves += fmt.Sprintf("%d tasks from there that are not finished will be stopped. ", n)
+		}
+	}
 	// The command line says more. This is for people who want one thing to decide.
 	answer, err := c.ask(ctx, appMessage{Ask: "confirm", Text: strings.TrimSpace(
 		"Connect this Mac to the Mindstack factory control plane running at " + base + "?\n\n" +
-			"This will allow you to run tasks from Mindstack factory on your local machine, with " + allows + warning)})
+			"This will allow you to run tasks from Mindstack factory on your local machine, with " + allows + leaves + warning)})
 	if err != nil || answer != "yes" {
 		return false, err
 	}
-	err = enroll(ctx, dir, url, key, code, true, console{out: log})
-	return err == nil, err
+	if old == nil {
+		err = enroll(ctx, dir, url, key, code, true, console{out: log})
+		return err == nil, err
+	}
+	_, pin, _, err := controlPlane(url, key)
+	if err != nil {
+		return false, err
+	}
+	e, untold, err := uplink.Switch(ctx, dir, base, pin, code, version)
+	if err != nil {
+		return false, err
+	}
+	c.done = "This Mac joined " + e.URL + "." // the runner may be off, or have to wait for approval
+	if untold != nil {
+		fmt.Fprintf(log, "%s could not be told that runner %s left: %v\n", old.URL, plain(old.RunnerID), untold)
+		c.done += " " + old.URL + " could not be told, so it may still list this Mac."
+	}
+	return true, nil
+}
+
+// appAddress changes where this Mac reaches its control plane. If another control plane
+// answers there, that one's key and a code are needed too, as for connecting.
+func appAddress(ctx context.Context, dir config.Dir, in io.Reader, out io.Writer) error {
+	return converse(ctx, in, out, func(ctx context.Context, c *conversation) error {
+		log, err := openLog(dir.Path("logs", "setup.log"), maxLog)
+		if err != nil {
+			return err
+		}
+		defer log.Close()
+		return c.step("connect", func() error { return changeAddress(ctx, dir, c, log) })
+	})
+}
+
+func changeAddress(ctx context.Context, dir config.Dir, c *conversation, log io.Writer) error {
+	id, err := uplink.Load(dir)
+	if err != nil {
+		return err
+	}
+	if id == nil {
+		return errors.New("this Mac is not connected yet")
+	}
+	ask, why := "address", id.URL
+	for {
+		text, err := c.ask(ctx, appMessage{Ask: ask, Text: why})
+		if err != nil {
+			return err
+		}
+		done := false
+		if ask == "connect" {
+			done, err = appEnroll(ctx, dir, id, text, c, log)
+		} else if err = move(ctx, dir, id, text); err == nil {
+			moved, err := uplink.Load(dir)
+			if err != nil {
+				return err
+			}
+			c.done, done = "This Mac uses "+moved.URL+" now.", true
+		} else if errors.Is(err, uplink.ErrOtherControlPlane) {
+			ask, err = "connect", nil
+			why = "This is another control plane than the one that this Mac is connected to: " + withScheme(text) + ". To change to it, copy its key and a new code from its Connect page."
+		}
+		if done || ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			c.say(appMessage{Problem: err.Error()})
+		}
+	}
+}
+
+// withScheme completes an address that was typed as people say it.
+func withScheme(address string) string {
+	if address = strings.TrimSpace(address); !strings.Contains(address, "://") {
+		return "https://" + address
+	}
+	return address
+}
+
+// move has this Mac reach its control plane, which id says, at another address.
+func move(ctx context.Context, dir config.Dir, id *uplink.Identity, address string) error {
+	address = withScheme(address)
+	if base, err := uplink.CheckURL(address); err == nil && base == id.URL {
+		return errors.New("that is the address that this Mac uses already")
+	}
+	return uplink.Move(ctx, dir, address)
 }
 
 // appStatus says what the app shows when it is opened. exe is the program inside it.

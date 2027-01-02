@@ -259,16 +259,24 @@ func newLink(o Options, id *Identity, instance string) (*link, error) {
 	return l, nil
 }
 
-// changed reports whether this Mac has been enrolled again or unenrolled.
+// changed reports whether this Mac has been enrolled again or unenrolled, or reaches
+// the control plane at another address now.
 func (l *link) changed() bool {
 	id, err := Load(l.Dir)
-	return err == nil && (id == nil || id.RunnerID != l.id.RunnerID)
+	return err == nil && (id == nil || !id.same(l.id))
+}
+
+// moved reports whether only the address is another one now. What is still said at the
+// old one then no longer counts.
+func (l *link) moved() bool {
+	id, err := Load(l.Dir)
+	return err == nil && id != nil && id.RunnerID == l.id.RunnerID && id.URL != l.id.URL
 }
 
 // current reports whether this Mac is still enrolled as this link is.
 func (l *link) current() bool {
 	id, err := Load(l.Dir)
-	return err == nil && id != nil && id.RunnerID == l.id.RunnerID
+	return err == nil && id != nil && id.same(l.id)
 }
 
 // run syncs and sends events until the identity changes, another runner takes
@@ -301,6 +309,8 @@ func (l *link) run(ctx context.Context) error {
 				sleep(ctx, l.waitEvery)
 			}
 		case ctx.Err() != nil, errors.Is(err, errOutdated):
+		case l.moved():
+			return nil
 		case errors.Is(err, errDuplicate):
 			l.Log.Error(DuplicateProblem)
 			l.Tasks.StopRemote(l.id.RunnerID, "another runner took over the Mac's connection")

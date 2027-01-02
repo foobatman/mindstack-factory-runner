@@ -55,6 +55,11 @@ type Identity struct {
 // a copy.
 func (id *Identity) Copied() bool { return id.Machine != "" && otherMachine(id.Machine, machineHash()) }
 
+// same reports whether both are one enrollment, reached at one address.
+func (id *Identity) same(other *Identity) bool {
+	return id.RunnerID == other.RunnerID && id.URL == other.URL
+}
+
 // MayBeCopied reports that Copied cannot tell, because a hardware id could not
 // be read when this folder was enrolled or cannot be now.
 func (id *Identity) MayBeCopied() bool { return id.Machine == "" || machineHash() == "" }
@@ -257,6 +262,9 @@ func challenge(ctx context.Context, base, pin string) ([]byte, error) {
 	if refusal(err) == protocol.CodeBadRequest { // it knows no such call
 		return nil, fmt.Errorf("%s cannot prove who it is: update the control plane first", base)
 	}
+	if err != nil && refusal(err) == "" {
+		return nil, fmt.Errorf("%s cannot be reached: %s", base, reason(err))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -343,13 +351,17 @@ func Revoke(ctx context.Context, dir config.Dir, id *Identity) error {
 	if err != nil {
 		return err
 	}
+	return revoke(ctx, dir, id, key)
+}
+
+func revoke(ctx context.Context, dir config.Dir, id *Identity, key *ecdsa.PrivateKey) error {
 	// Without the note the owner may be told what they know. That is no reason
 	// not to disconnect.
 	config.WriteJSON(unenrollingPath(dir), unenrollNote{RunnerID: id.RunnerID, At: time.Now()})
 	called, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var out struct{}
-	_, err = post(called, httpClient(), id.URL, id.RunnerID, key, protocol.PathUnenroll, struct{}{}, &out)
+	_, err := post(called, httpClient(), id.URL, id.RunnerID, key, protocol.PathUnenroll, struct{}{}, &out)
 	if ctx.Err() != nil { // the owner changed their mind
 		return errors.Join(err, remove(unenrollingPath(dir)))
 	}
